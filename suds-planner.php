@@ -1,14 +1,14 @@
 <?php
 /**
  * Plugin Name: SUDS Planner
- * Description: Prévia pública de rascunhos para o cliente ler e comentar (barra de revisão da SUDS), espelho dos comentários no artigo, contagem das visitas dos robôs das IAs e evento de formulário enviado para o Google Analytics. Usado pelo SUDS Planner.
- * Version: 1.3
+ * Description: SEO do site (título, descrição, schema, sitemap e redirecionamentos, herdando o que o Rank Math ou o SEOPress deixaram), prévia pública de rascunhos com a barra de revisão da SUDS, contagem das visitas dos robôs das IAs e evento de formulário enviado para o Google Analytics. Usado pelo SUDS Planner.
+ * Version: 1.4
  * Author: SUDS
  * Author URI: https://suds.com.br
  * License: GPLv2 or later
  * License URI: https://www.gnu.org/licenses/gpl-2.0.html
  * Text Domain: suds-planner
- * Requires at least: 5.6
+ * Requires at least: 5.7
  * Requires PHP: 7.4
  *
  * Instalação: Plugins → Adicionar novo → Enviar plugin (suds-planner.zip, baixado na ficha do cliente no Planner) → Ativar.
@@ -33,18 +33,34 @@
  * - Formulário enviado: no envio com sucesso (Elementor, Contact Form 7, WPForms, Gravity Forms, Fluent Forms,
  *   Forminator) manda ao Google Analytics o evento formulario_enviado (gtag; com só o Tag Manager, vai para o dataLayer).
  *   Desliga em Configurações → SUDS Planner.
+ * - SEO (includes/seo.php, 1.4): título, descrição, canonical, robots, Open Graph, schema, sitemap, redirecionamentos,
+ *   colunas e edição rápida na lista de posts e páginas. Herda o que o Rank Math ou o SEOPress deixaram salvo e fica
+ *   desligado enquanto algum plugin de SEO estiver ativo.
  */
 if (!defined('ABSPATH')) { exit; }
 
-define('SUDS_PLANNER_VERSION', '1.3');
+define('SUDS_PLANNER_VERSION', '1.4');
+define('SUDS_PLANNER_FILE', __FILE__);
+require_once __DIR__ . '/includes/seo.php';
 
 // ---------- configuração: o token e o endereço do Planner ----------
 add_action('admin_menu', function () {
     add_options_page('SUDS Planner', 'SUDS Planner', 'manage_options', 'suds-planner', 'suds_planner_settings_page');
 });
+// o token fica registrado no init (e nao so no admin) para a REST /wp/v2/settings: o Planner grava o token da ficha com a
+// senha de aplicativo de administrador (plugin instalado pelo WordPress.org vem sem token; so administrador le e grava)
+add_action('init', function () {
+    register_setting('suds_planner', 'suds_planner_token', ['type' => 'string', 'sanitize_callback' => 'sanitize_text_field',
+        'show_in_rest' => ['name' => 'suds_planner_token', 'schema' => ['type' => 'string']], 'default' => '']);
+    // o zip da ficha traz o token dentro do arquivo (SUDS_PLANNER_TOKEN); a atualizacao pelo WordPress.org troca o arquivo e
+    // o apagaria: na primeira vez ele passa para as configuracoes
+    if (defined('SUDS_PLANNER_TOKEN') && SUDS_PLANNER_TOKEN && get_option('suds_planner_token', '') === '') {
+        update_option('suds_planner_token', sanitize_text_field(SUDS_PLANNER_TOKEN));
+    }
+});
 add_action('admin_init', function () {
-    register_setting('suds_planner', 'suds_planner_token', ['sanitize_callback' => 'sanitize_text_field']);
     register_setting('suds_planner', 'suds_planner_eventos', ['sanitize_callback' => function ($v) { return $v ? '1' : '0'; }]);
+    register_setting('suds_planner', 'suds_planner_seo_cfg', ['sanitize_callback' => 'suds_planner_seo_sanitizar_cfg', 'default' => []]);
 });
 function suds_planner_settings_page() {
     ?>
@@ -58,7 +74,9 @@ function suds_planner_settings_page() {
           <tr><th scope="row">Google Analytics</th><td><input type="hidden" name="suds_planner_eventos" value="0" />
           <label><input type="checkbox" name="suds_planner_eventos" value="1" <?php checked(suds_planner_eventos()); ?> /> Enviar o evento <code>formulario_enviado</code> quando um formulário do site é enviado com sucesso</label>
           <p class="description">Elementor, Contact Form 7, WPForms, Gravity Forms, Fluent Forms e Forminator. É a conversão de formulário do relatório da SUDS.</p></td></tr></table>
+        <?php suds_planner_seo_config_html(); ?>
         <?php submit_button(); ?></form>
+      <?php suds_planner_seo_redir_html(); ?>
       <p>Plugin versão <?php echo esc_html(SUDS_PLANNER_VERSION); ?>.</p></div>
     <?php
 }
