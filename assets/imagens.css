@@ -1,0 +1,33 @@
+/* SUDS Planner: tela Mídia → WebP (SUDS) */
+#suds-webp .sw-cards { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
+#suds-webp .sw-card { background: #fff; border: 1px solid #dcdcde; border-radius: 4px; padding: 10px 14px; min-width: 130px; }
+#suds-webp .sw-card span { display: block; color: #646970; font-size: 12px; }
+#suds-webp .sw-card b { font-size: 18px; }
+#suds-webp .sw-config { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; background: #fff; border: 1px solid #dcdcde;
+  border-radius: 4px; padding: 10px 14px; }
+#suds-webp .sw-config .description { flex-basis: 100%; margin: 0; }
+#suds-webp .sw-acoes { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0 4px; }
+#suds-webp .sw-progresso { display: inline-flex; align-items: center; gap: 8px; }
+#suds-webp .sw-progresso[hidden] { display: none; }
+#suds-webp .sw-progresso progress { width: 180px; }
+#suds-webp .sw-filtros { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; }
+#suds-webp .sw-filtros .search-box { margin: 8px 0; }
+#suds-webp .sw-tabela td { vertical-align: middle; }
+#suds-webp .sw-mini { width: 96px; }
+#suds-webp .sw-mini img { display: block; width: 88px; height: 66px; object-fit: cover; border-radius: 3px; background: #f0f0f1; }
+#suds-webp .sw-vazio { color: #a7aaad; }
+#suds-webp .sw-sub { color: #646970; font-size: 12px; }
+#suds-webp .sw-sit { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 12px; background: #f0f0f1; color: #50575e; }
+#suds-webp .sw-ok { background: #edfaef; color: #00691c; }
+#suds-webp .sw-amarelo { background: #fcf9e8; color: #8a6100; }
+#suds-webp .sw-erro { background: #fcf0f1; color: #b32d2e; }
+#suds-webp .sw-acoes-linha { white-space: nowrap; }
+#suds-webp .sw-acoes-linha .button, #suds-webp .sw-acoes-linha .button-link { margin-right: 6px; }
+.sw-compara { position: fixed; inset: 0; background: rgba(0, 0, 0, .7); z-index: 100000; display: flex; align-items: center; justify-content: center; padding: 24px; }
+.sw-compara-caixa { background: #fff; border-radius: 6px; max-width: 1400px; width: 100%; max-height: 100%; overflow: auto; padding: 14px; }
+.sw-compara-topo { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.sw-compara-lados { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.sw-compara-lados figure { margin: 0; }
+.sw-compara-lados figcaption { font-weight: 600; margin-bottom: 6px; }
+.sw-compara-lados img { width: 100%; height: auto; display: block; }
+@media (max-width: 782px) { .sw-compara-lados { grid-template-columns: 1fr; } }

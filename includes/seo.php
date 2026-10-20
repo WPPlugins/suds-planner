@@ -3,13 +3,18 @@
  * SUDS Planner: SEO do site (1.4). Assume o lugar do Rank Math e do SEOPress quando eles saem, sem perder nada:
  * - título, descrição, canonical, robots, Open Graph, Twitter e schema (JSON-LD) de cada página;
  * - valores próprios (_suds_seo_*) e, vazios, os que o Rank Math ou o SEOPress deixaram salvos no post e nas opções
- *   (os dados deles nunca são apagados nem alterados: reativar o plugin antigo volta tudo como era);
+ *   (os dados deles nunca são apagados nem alterados: reativar o plugin antigo volta tudo como era); 1.5.1: só os do
+ *   plugin que estava ativo quando o SUDS assumiu (dados velhos do outro, de antes de uma troca, não voltam ao ar);
  * - colunas "Título SEO" e "Descrição SEO" na lista de posts e páginas, com edição rápida;
  * - o que os relatórios do Planner precisam: a tag do GA4 e a verificação do Search Console que o plugin antigo punha,
  *   e o endereço do sitemap enviado ao Search Console (sitemap_index.xml, sitemaps.xml) respondendo;
  * - URLs que não mudam: redirecionamentos importados, 301 sozinho quando o endereço de um post publicado muda,
- *   /category/ fora da URL e anexos levados ao post, se o plugin antigo fazia isso.
- * Com Rank Math, Yoast, AIOSEO, SEOPress, The SEO Framework ou Slim SEO ativos, nada disto roda (não duplica nada).
+ *   /category/ fora da URL e anexos levados ao post, se o plugin antigo fazia isso;
+ * - sitemap e robots como o plugin antigo deixava (tipos e taxonomias fora, taxonomia noindex por padrão) e uma meta
+ *   description só no <head> (1.5.1);
+ * - REST suds/v1/seo (1.5, token do Planner): a palavra principal de cada página, que o pool de palavras-chave lê e grava.
+ * Com Rank Math, Yoast, AIOSEO, SEOPress, The SEO Framework ou Slim SEO ativos, nada disto roda (não duplica nada),
+ * fora a rota: com o Rank Math ou o SEOPress, ela lê e grava a palavra principal no campo dele.
  * Tudo funciona em qualquer site, com ou sem o token do Planner.
  */
 if (!defined('ABSPATH')) { exit; }
@@ -48,11 +53,54 @@ function suds_planner_seo_cfg($k) {
     $o = get_option('suds_planner_seo_cfg', []);
     return (is_array($o) && isset($o[$k]) && is_scalar($o[$k])) ? trim((string) $o[$k]) : '';
 }
+
+// ---------- de quem herdar: o plugin de SEO que estava ativo quando o SUDS assumiu ----------
+// Um site que trocou do Rank Math para o SEOPress (ou o contrário) guarda os dados velhos do primeiro nos posts; no ar
+// valiam só os do ativo. rank_math | seopress | ambos (não se sabe: os dois, o Rank Math primeiro, como na 1.4).
+function suds_planner_seo_de() {
+    $c = suds_planner_seo_cfg('herdar');
+    if ($c === 'rank_math' || $c === 'seopress' || $c === 'ambos') { return $c; }
+    $o = get_option('suds_planner_seo_de');
+    return ($o === 'rank_math' || $o === 'seopress') ? $o : 'ambos';
+}
+function suds_planner_seo_herda($plugin) {
+    $de = suds_planner_seo_de();
+    return $de === 'ambos' || $de === $plugin;
+}
+// o plugin dono de um campo salvo no post ou no termo (rank_math_* ou _seopress_*); os nossos sempre valem
+function suds_planner_seo_herda_chave($k) {
+    if (strpos($k, 'rank_math') === 0) { return suds_planner_seo_herda('rank_math'); }
+    if (strpos($k, '_seopress') === 0) { return suds_planner_seo_herda('seopress'); }
+    return true;
+}
+function suds_planner_seo_meta($id, $k, $termo = false) {
+    if (!suds_planner_seo_herda_chave($k)) { return ''; }
+    return $termo ? get_term_meta($id, $k, true) : get_post_meta($id, $k, true);
+}
+// site que trocou antes da 1.5.1, sem o registro: o plugin desativado por último (o WordPress guarda uma semana) ou o
+// único dos dois ainda instalado
+function suds_planner_seo_de_adivinha() {
+    $arq = ['rank_math' => 'seo-by-rank-math/rank-math.php', 'seopress' => 'wp-seopress/seopress.php'];
+    $rec = get_option('recently_activated');
+    $quando = [];
+    foreach ($arq as $p => $f) {
+        if (is_array($rec) && isset($rec[$f])) { $quando[$p] = (int) $rec[$f]; }
+    }
+    if ($quando) {
+        arsort($quando);
+        return (string) key($quando);
+    }
+    $tem = array_keys(array_filter($arq, function ($f) { return file_exists(WP_PLUGIN_DIR . '/' . $f); }));
+    return count($tem) === 1 ? $tem[0] : 'ambos';
+}
+
 function suds_planner_seo_rm($grupo, $chave) {
+    if (!suds_planner_seo_herda('rank_math')) { return null; }
     $o = get_option('rank-math-options-' . $grupo);
     return (is_array($o) && isset($o[$chave])) ? $o[$chave] : null;
 }
 function suds_planner_seo_sp($grupo, $chave) {
+    if (!suds_planner_seo_herda('seopress')) { return null; }
     $o = get_option('seopress_' . $grupo . '_option_name');
     return (is_array($o) && isset($o[$chave])) ? $o[$chave] : null;
 }
@@ -114,7 +162,7 @@ function suds_planner_seo_herdado($k) {
         case 'ga4':
             $o = get_option('rank_math_google_analytic_options');
             $mods = get_option('rank_math_modules');
-            if (is_array($o) && !empty($o['install_code']) && !empty($o['measurement_id'])
+            if (suds_planner_seo_herda('rank_math') && is_array($o) && !empty($o['install_code']) && !empty($o['measurement_id'])
                 && (!is_array($mods) || in_array('analytics', $mods, true))) {
                 return (string) $o['measurement_id'];
             }
@@ -195,8 +243,16 @@ function suds_planner_seo_vars($texto, $post = null, $extra = []) {
         ]);
     }
     $v = array_merge($v, $extra);
-    $out = preg_replace_callback('/%%([a-z0-9_]+)%%|%([a-z0-9_]+)(?:\([^)%]*\))?%/i', function ($m) use ($v) {
+    $out = preg_replace_callback('/%%([a-z0-9_]+)%%|%([a-z0-9_]+)(?:\(([^)%]*)\))?%/i', function ($m) use ($v, $post) {
         $k = strtolower($m[1] !== '' ? $m[1] : $m[2]);
+        // campo personalizado do post: %customfield(nome)% (Rank Math) e %%_cf_nome%% (SEOPress)
+        $cf = '';
+        if ($k === 'customfield' && isset($m[3])) { $cf = trim($m[3]); }
+        if (strpos($m[1], '_cf_') === 0) { $cf = substr($m[1], 4); }
+        if ($cf !== '') {
+            $x = $post instanceof WP_Post ? get_post_meta($post->ID, $cf, true) : '';
+            return is_scalar($x) ? (string) $x : '';
+        }
         return isset($v[$k]) ? (string) $v[$k] : '';
     }, $texto);
     $out = suds_planner_seo_limpo($out);
@@ -224,7 +280,7 @@ function suds_planner_seo_valor($post, $campo) {
     if (!isset($chaves[$campo])) { return ['valor' => '', 'origem' => '']; }
     $origens = ['suds', 'rank_math', 'seopress'];
     foreach ($chaves[$campo] as $i => $k) {
-        $v = get_post_meta($post->ID, $k, true);
+        $v = suds_planner_seo_meta($post->ID, $k);
         if (!is_string($v) || trim($v) === '') { continue; }
         if ($campo === 'kw') {      // o Rank Math guarda várias separadas por vírgula: a primeira é a principal
             $p = explode(',', $v);
@@ -263,10 +319,12 @@ function suds_planner_seo_home($campo) {
 function suds_planner_seo_termo($termo, $campo) {
     $chaves = $campo === 'title' ? ['_suds_seo_title', 'rank_math_title', '_seopress_titles_title'] : ['_suds_seo_desc', 'rank_math_description', '_seopress_titles_desc'];
     $nome = suds_planner_seo_limpo($termo->name);
+    $desc = suds_planner_seo_corta($termo->description);
     $extra = ['term_title' => $nome, 'term' => $nome, 'title' => $nome, 'category' => $nome, 'tag' => $nome, '_category_title' => $nome,
-              'term_description' => suds_planner_seo_corta($termo->description)];
+              'tag_title' => $nome, 'term_description' => $desc, '_category_description' => $desc, 'category_description' => $desc,
+              'tag_description' => $desc];
     foreach ($chaves as $k) {
-        $v = get_term_meta($termo->term_id, $k, true);
+        $v = suds_planner_seo_meta($termo->term_id, $k, true);
         if (is_string($v) && trim($v) !== '') {
             $v = suds_planner_seo_vars($v, null, $extra);
             if ($v !== '') { return $v; }
@@ -282,26 +340,33 @@ function suds_planner_seo_termo($termo, $campo) {
     return suds_planner_seo_vars($modelo, null, $extra);
 }
 
+// noindex por padrão de um tipo de post ou de uma taxonomia, como o plugin antigo deixava
+function suds_planner_seo_pt_noindex($tipo) {
+    $pr = suds_planner_seo_rm('titles', 'pt_' . $tipo . '_robots');
+    if (suds_planner_seo_rm('titles', 'pt_' . $tipo . '_custom_robots') === 'on' && is_array($pr)) { return in_array('noindex', $pr, true); }
+    $spt = suds_planner_seo_sp('titles', 'seopress_titles_single_titles');
+    return is_array($spt) && !empty($spt[$tipo]['noindex']);
+}
+function suds_planner_seo_tax_noindex($tax) {
+    $tr = suds_planner_seo_rm('titles', 'tax_' . $tax . '_robots');
+    if (suds_planner_seo_rm('titles', 'tax_' . $tax . '_custom_robots') === 'on' && is_array($tr)) { return in_array('noindex', $tr, true); }
+    $spt = suds_planner_seo_sp('titles', 'seopress_titles_tax_titles');
+    return is_array($spt) && !empty($spt[$tax]['noindex']);
+}
+
 // noindex e nofollow do post: o do SUDS (1 = não indexar, 0 = indexar), o do Rank Math, o do SEOPress, o padrão do tipo
 function suds_planner_seo_robots_post($post) {
     $r = ['noindex' => false, 'nofollow' => false];
-    $rm = get_post_meta($post->ID, 'rank_math_robots', true);
+    $rm = suds_planner_seo_meta($post->ID, 'rank_math_robots');
     if (is_array($rm) && $rm) {
         $r['noindex'] = in_array('noindex', $rm, true);
         $r['nofollow'] = in_array('nofollow', $rm, true);
-    } elseif (get_post_meta($post->ID, '_seopress_robots_index', true) === 'yes') {
+    } elseif (suds_planner_seo_meta($post->ID, '_seopress_robots_index') === 'yes') {
         $r['noindex'] = true;
     } else {
-        $tipo = $post->post_type;
-        $pr = suds_planner_seo_rm('titles', 'pt_' . $tipo . '_robots');
-        $spt = suds_planner_seo_sp('titles', 'seopress_titles_single_titles');
-        if (suds_planner_seo_rm('titles', 'pt_' . $tipo . '_custom_robots') === 'on' && is_array($pr)) {
-            $r['noindex'] = in_array('noindex', $pr, true);
-        } elseif (is_array($spt) && !empty($spt[$tipo]['noindex'])) {
-            $r['noindex'] = true;
-        }
+        $r['noindex'] = suds_planner_seo_pt_noindex($post->post_type);
     }
-    if (get_post_meta($post->ID, '_seopress_robots_follow', true) === 'yes') { $r['nofollow'] = true; }
+    if (suds_planner_seo_meta($post->ID, '_seopress_robots_follow') === 'yes') { $r['nofollow'] = true; }
     $own = get_post_meta($post->ID, '_suds_seo_noindex', true);
     if ($own === '1') { $r['noindex'] = true; }
     if ($own === '0') { $r['noindex'] = false; }
@@ -310,7 +375,7 @@ function suds_planner_seo_robots_post($post) {
 
 function suds_planner_seo_canonical_post($post) {
     foreach (['_suds_seo_canonical', 'rank_math_canonical_url', '_seopress_robots_canonical'] as $k) {
-        $v = get_post_meta($post->ID, $k, true);
+        $v = suds_planner_seo_meta($post->ID, $k);
         if (is_string($v) && preg_match('#^https?://\S+$#i', trim($v))) { return trim($v); }
     }
     return '';
@@ -357,7 +422,7 @@ function suds_planner_seo_imagem() {
     $o = get_queried_object();
     if (is_singular() && $o instanceof WP_Post) {
         foreach (['rank_math_facebook_image', '_seopress_social_fb_img'] as $k) {
-            $v = get_post_meta($o->ID, $k, true);
+            $v = suds_planner_seo_meta($o->ID, $k);
             if (is_string($v) && preg_match('#^https?://#i', $v)) { return ['url' => $v, 'w' => 0, 'h' => 0, 'alt' => '']; }
         }
         $id = get_post_thumbnail_id($o);
@@ -409,9 +474,15 @@ add_filter('wp_robots', function ($r) {
         $ar = suds_planner_seo_rm('titles', 'author_robots');
         $ni = suds_planner_seo_rm('titles', 'author_custom_robots') === 'on' && is_array($ar) ? in_array('noindex', $ar, true) : true;
     } elseif ((is_category() || is_tag() || is_tax()) && $o instanceof WP_Term) {
-        $tr = get_term_meta($o->term_id, 'rank_math_robots', true);
-        $ni = (is_array($tr) && in_array('noindex', $tr, true)) || get_term_meta($o->term_id, '_seopress_robots_index', true) === 'yes'
-            || (int) $o->count === 0;
+        // o do termo (o "index" do Rank Math vale por cima do padrão da taxonomia), o padrão da taxonomia, termo vazio
+        $tr = suds_planner_seo_meta($o->term_id, 'rank_math_robots', true);
+        if (is_array($tr) && in_array('index', $tr, true)) {
+            $ni = false;
+        } else {
+            $ni = (is_array($tr) && in_array('noindex', $tr, true)) || suds_planner_seo_meta($o->term_id, '_seopress_robots_index', true) === 'yes'
+                || suds_planner_seo_tax_noindex($o->taxonomy);
+        }
+        $ni = $ni || (int) $o->count === 0;
     }
     if ($ni) {
         $r['noindex'] = true;
@@ -448,6 +519,36 @@ add_action('wp_head', function () {
     echo "<!-- /SEO: SUDS Planner -->\n";
 }, 1);
 
+// outra meta description no <head> (tema ou plugin do site que só se cala com o Rank Math ou o Yoast ativos): fica só a
+// nossa. O <head> do wp_head passa por um buffer; sem descrição nossa, a do site fica
+function suds_planner_seo_head_nivel($n = null) {
+    static $nivel = 0;
+    if ($n !== null) { $nivel = $n; }
+    return $nivel;
+}
+function suds_planner_seo_sem_desc_repetida($h) {
+    $marca = '<!-- /SEO: SUDS Planner -->';
+    $ini = strpos($h, '<!-- SEO: SUDS Planner ');
+    $fim = strpos($h, $marca);
+    if ($ini === false || $fim === false || $fim < $ini) { return $h; }
+    $fim += strlen($marca);
+    $nosso = substr($h, $ini, $fim - $ini);
+    $re = '/<meta\s[^>]*\bname\s*=\s*(["\']?)description\1(?=[\s\/>])[^>]*>[ \t]*\R?/i';
+    if (!preg_match($re, $nosso)) { return $h; }
+    return preg_replace($re, '', substr($h, 0, $ini)) . $nosso . preg_replace($re, '', substr($h, $fim));
+}
+add_action('wp_head', function () {
+    if (!suds_planner_seo_ligado() || is_feed()) { return; }
+    ob_start();
+    suds_planner_seo_head_nivel(ob_get_level());
+}, -99999);
+add_action('wp_head', function () {
+    $n = suds_planner_seo_head_nivel();
+    if (!$n || ob_get_level() !== $n) { return; }       // outro código mexeu nos buffers: não toca em nada
+    suds_planner_seo_head_nivel(0);
+    echo suds_planner_seo_sem_desc_repetida((string) ob_get_clean()); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- o HTML que o proprio wp_head acabou de imprimir, so sem as meta description repetidas
+}, PHP_INT_MAX);
+
 function suds_planner_seo_og($desc) {
     $o = get_queried_object();
     $titulo = suds_planner_seo_titulo_atual();
@@ -455,10 +556,10 @@ function suds_planner_seo_og($desc) {
     $og_t = $titulo;
     $og_d = $desc;
     if (is_singular() && $o instanceof WP_Post) {
-        $og_t = suds_planner_seo_um(suds_planner_seo_vars((string) get_post_meta($o->ID, 'rank_math_facebook_title', true), $o),
-                                    suds_planner_seo_vars((string) get_post_meta($o->ID, '_seopress_social_fb_title', true), $o), $titulo);
-        $og_d = suds_planner_seo_um(suds_planner_seo_vars((string) get_post_meta($o->ID, 'rank_math_facebook_description', true), $o),
-                                    suds_planner_seo_vars((string) get_post_meta($o->ID, '_seopress_social_fb_desc', true), $o), $desc);
+        $og_t = suds_planner_seo_um(suds_planner_seo_vars((string) suds_planner_seo_meta($o->ID, 'rank_math_facebook_title'), $o),
+                                    suds_planner_seo_vars((string) suds_planner_seo_meta($o->ID, '_seopress_social_fb_title'), $o), $titulo);
+        $og_d = suds_planner_seo_um(suds_planner_seo_vars((string) suds_planner_seo_meta($o->ID, 'rank_math_facebook_description'), $o),
+                                    suds_planner_seo_vars((string) suds_planner_seo_meta($o->ID, '_seopress_social_fb_desc'), $o), $desc);
     }
     $artigo = is_singular('post');
     $tags = [
@@ -652,8 +753,14 @@ function suds_planner_seo_noindex_ids() {
     $ids = get_transient('suds_planner_seo_noindex');
     if (is_array($ids)) { return $ids; }
     global $wpdb;
-    // noindex (do SUDS, do Rank Math, do SEOPress) e post que redireciona para outro endereço (SEOPress)
-    $sim = $wpdb->get_col($wpdb->prepare("SELECT post_id FROM {$wpdb->postmeta} WHERE (meta_key = %s AND meta_value = %s) OR (meta_key = %s AND meta_value LIKE %s) OR (meta_key = %s AND meta_value = %s) OR (meta_key = %s AND meta_value = %s)", '_suds_seo_noindex', '1', 'rank_math_robots', '%' . $wpdb->esc_like('"noindex"') . '%', '_seopress_robots_index', 'yes', '_seopress_redirections_enabled', 'yes')); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- guardado no transient abaixo
+    // noindex (do SUDS e do plugin de onde herda) e post que redireciona para outro endereço (SEOPress)
+    $sim = $wpdb->get_col($wpdb->prepare("SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s AND meta_value = %s", '_suds_seo_noindex', '1')); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- guardado no transient abaixo
+    if (suds_planner_seo_herda('rank_math')) {
+        $sim = array_merge($sim, $wpdb->get_col($wpdb->prepare("SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s AND meta_value LIKE %s", 'rank_math_robots', '%' . $wpdb->esc_like('"noindex"') . '%'))); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- guardado no transient abaixo
+    }
+    if (suds_planner_seo_herda('seopress')) {
+        $sim = array_merge($sim, $wpdb->get_col($wpdb->prepare("SELECT post_id FROM {$wpdb->postmeta} WHERE (meta_key = %s AND meta_value = %s) OR (meta_key = %s AND meta_value = %s)", '_seopress_robots_index', 'yes', '_seopress_redirections_enabled', 'yes'))); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- guardado no transient abaixo
+    }
     $nao = $wpdb->get_col($wpdb->prepare("SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s AND meta_value = %s", '_suds_seo_noindex', '0')); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- guardado no transient abaixo
     $ids = array_values(array_diff(array_map('intval', $sim), array_map('intval', $nao)));
     set_transient('suds_planner_seo_noindex', $ids, 12 * HOUR_IN_SECONDS);
@@ -670,17 +777,76 @@ unset($suds_planner_h);
 add_filter('wp_sitemaps_add_provider', function ($provider, $nome) {
     return (suds_planner_seo_ligado() && $nome === 'users') ? false : $provider;
 }, 10, 2);
+// o que o plugin antigo punha no sitemap: tipo de post (Rank Math: todos, menos os desligados; SEOPress: só os marcados,
+// de fábrica post, page e product) e taxonomia (os dois: só as marcadas, de fábrica só a categoria); noindex por padrão,
+// fora. Sem os dados dele, como o WordPress faz
+function suds_planner_seo_pt_no_sitemap($tipo) {
+    if (suds_planner_seo_pt_noindex($tipo) || suds_planner_seo_rm('sitemap', 'pt_' . $tipo . '_sitemap') === 'off') { return false; }
+    $sp = suds_planner_seo_sp('xml_sitemap', 'seopress_xml_sitemap_post_types_list');
+    return !is_array($sp) || !empty($sp[$tipo]['include']);
+}
+function suds_planner_seo_tax_no_sitemap($tax) {
+    if (suds_planner_seo_tax_noindex($tax)) { return false; }
+    if (suds_planner_seo_herda('rank_math') && is_array(get_option('rank-math-options-sitemap'))) {
+        $v = suds_planner_seo_rm('sitemap', 'tax_' . $tax . '_sitemap');
+        if ($v === null ? $tax !== 'category' : $v !== 'on') { return false; }
+    }
+    $sp = suds_planner_seo_sp('xml_sitemap', 'seopress_xml_sitemap_taxonomies_list');
+    return !is_array($sp) || !empty($sp[$tax]['include']);
+}
+// ids da lista "excluir" do sitemap do Rank Math (posts ou termos, separados por vírgula)
+function suds_planner_seo_rm_excluidos($chave) {
+    return array_values(array_filter(array_map('intval', explode(',', (string) suds_planner_seo_rm('sitemap', $chave)))));
+}
+// termos noindex pelo termo (Rank Math, SEOPress), fora do sitemap
+function suds_planner_seo_termos_fora() {
+    $ids = get_transient('suds_planner_seo_termos_fora');
+    if (is_array($ids)) { return $ids; }
+    global $wpdb;
+    $ids = [];
+    if (suds_planner_seo_herda('rank_math')) {
+        $ids = $wpdb->get_col($wpdb->prepare("SELECT term_id FROM {$wpdb->termmeta} WHERE meta_key = %s AND meta_value LIKE %s", 'rank_math_robots', '%' . $wpdb->esc_like('"noindex"') . '%')); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- guardado no transient abaixo
+    }
+    if (suds_planner_seo_herda('seopress')) {
+        $ids = array_merge($ids, $wpdb->get_col($wpdb->prepare("SELECT term_id FROM {$wpdb->termmeta} WHERE meta_key = %s AND meta_value = %s", '_seopress_robots_index', 'yes'))); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- guardado no transient abaixo
+    }
+    $ids = array_values(array_unique(array_merge(array_map('intval', $ids), suds_planner_seo_rm_excluidos('exclude_terms'))));
+    set_transient('suds_planner_seo_termos_fora', $ids, 12 * HOUR_IN_SECONDS);
+    return $ids;
+}
+function suds_planner_seo_limpa_termos($mid, $tid, $chave) {
+    if (in_array($chave, ['rank_math_robots', '_seopress_robots_index'], true)) { delete_transient('suds_planner_seo_termos_fora'); }
+}
+foreach (['added_term_meta', 'updated_term_meta', 'deleted_term_meta'] as $suds_planner_h) {
+    add_action($suds_planner_h, 'suds_planner_seo_limpa_termos', 10, 3);
+}
+unset($suds_planner_h);
+
 add_filter('wp_sitemaps_post_types', function ($tipos) {
-    if (suds_planner_seo_ligado()) { unset($tipos['elementor_library'], $tipos['e-floating-buttons']); }
+    if (!suds_planner_seo_ligado()) { return $tipos; }
+    unset($tipos['elementor_library'], $tipos['e-floating-buttons']);
+    foreach (array_keys($tipos) as $t) {
+        if (!suds_planner_seo_pt_no_sitemap($t)) { unset($tipos[$t]); }
+    }
     return $tipos;
 });
 add_filter('wp_sitemaps_taxonomies', function ($tax) {
-    if (suds_planner_seo_ligado()) { unset($tax['post_format']); }
+    if (!suds_planner_seo_ligado()) { return $tax; }
+    unset($tax['post_format']);
+    foreach (array_keys($tax) as $t) {
+        if (!suds_planner_seo_tax_no_sitemap($t)) { unset($tax[$t]); }
+    }
     return $tax;
+});
+add_filter('wp_sitemaps_taxonomies_query_args', function ($args) {
+    if (!suds_planner_seo_ligado()) { return $args; }
+    $fora = suds_planner_seo_termos_fora();
+    if ($fora) { $args['exclude'] = array_merge(isset($args['exclude']) ? (array) $args['exclude'] : [], $fora); }
+    return $args;
 });
 add_filter('wp_sitemaps_posts_query_args', function ($args) {
     if (!suds_planner_seo_ligado()) { return $args; }
-    $fora = suds_planner_seo_noindex_ids();
+    $fora = array_merge(suds_planner_seo_noindex_ids(), suds_planner_seo_rm_excluidos('exclude_posts'));
     if ($fora) { $args['post__not_in'] = array_merge(isset($args['post__not_in']) ? (array) $args['post__not_in'] : [], $fora); } // phpcs:ignore WordPressVIPMinimum.Performance.WPQueryParams.PostNotIn_post__not_in -- lista curta (só os noindex)
     return $args;
 });
@@ -774,7 +940,7 @@ function suds_planner_seo_importar() {
     global $wpdb;
     $n = 0;
     $rm = $wpdb->prefix . 'rank_math_redirections';
-    if ($wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($rm))) === $rm) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- importacao unica
+    if (suds_planner_seo_herda('rank_math') && $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($rm))) === $rm) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- importacao unica
         $rows = $wpdb->get_results("SELECT id, sources, url_to, header_code FROM {$rm} WHERE status = 'active'", ARRAY_A); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela do Rank Math ($wpdb->prefix + nome fixo), importacao unica
         foreach ((array) $rows as $r) {
             $fontes = maybe_unserialize($r['sources']);
@@ -786,7 +952,7 @@ function suds_planner_seo_importar() {
         }
     }
     // SEOPress: redirecionamento ligado num post (o endereço dele vai para outro) e os do SEOPress PRO (tipo seopress_404)
-    $ids = $wpdb->get_col($wpdb->prepare("SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s AND meta_value = %s", '_seopress_redirections_enabled', 'yes')); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- importacao unica
+    $ids = !suds_planner_seo_herda('seopress') ? [] : $wpdb->get_col($wpdb->prepare("SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s AND meta_value = %s", '_seopress_redirections_enabled', 'yes')); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- importacao unica
     foreach ((array) $ids as $id) {
         $p = get_post((int) $id);
         $dest = (string) get_post_meta((int) $id, '_seopress_redirections_value', true);
@@ -943,13 +1109,32 @@ add_action('template_redirect', function () {
     }
 }, 2);
 
+// troca de quem herdar: redirecionamentos importados do outro plugin saem do ar (sem apagar; voltam se ele voltar a valer)
+// e a lista de noindex do sitemap é refeita
+function suds_planner_seo_redir_por_origem() {
+    global $wpdb;
+    $t = suds_planner_seo_redir_tabela();
+    foreach (['rank_math', 'seopress'] as $p) {
+        $wpdb->query($wpdb->prepare("UPDATE {$t} SET ativo = %d WHERE fonte = %s", suds_planner_seo_herda($p) ? 1 : 0, $p)); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin ($wpdb->prefix + nome fixo), so na troca de estado
+    }
+    delete_transient('suds_planner_seo_redir_outros');
+    delete_transient('suds_planner_seo_noindex');
+    delete_transient('suds_planner_seo_termos_fora');
+}
+
 // ---------- troca de estado: o plugin antigo saiu (importa os redirecionamentos) e regras de URL a refazer ----------
 add_action('init', function () {
     $c = suds_planner_seo_conflito();
-    $estado = ($c === '' ? 'ligado' : 'fora') . '|' . (suds_planner_seo_cfg('desligado') === '1' ? 'off' : 'on') . '|' . (suds_planner_seo_sem_base() ? 'semcat' : 'cat');
+    // o Rank Math ou o SEOPress ativo agora é de onde herdar quando o SUDS assumir; site que trocou antes da 1.5.1, uma vez
+    $de = $c === 'Rank Math' ? 'rank_math' : ($c === 'SEOPress' ? 'seopress' : '');
+    if ($c === '' && get_option('suds_planner_seo_de') === false) { $de = suds_planner_seo_de_adivinha(); }
+    if ($de !== '' && get_option('suds_planner_seo_de') !== $de) { update_option('suds_planner_seo_de', $de, true); }
+    $estado = ($c === '' ? 'ligado' : 'fora') . '|' . (suds_planner_seo_cfg('desligado') === '1' ? 'off' : 'on') . '|' . (suds_planner_seo_sem_base() ? 'semcat' : 'cat')
+        . '|' . suds_planner_seo_de();
     $antes = get_option('suds_planner_seo_estado');
     if ($antes !== $estado) {
         update_option('suds_planner_seo_estado', $estado, true);
+        suds_planner_seo_redir_por_origem();
         if (suds_planner_seo_ligado()) { suds_planner_seo_importar(); }
         suds_planner_seo_pede_flush();
     }
@@ -958,6 +1143,76 @@ add_action('init', function () {
         flush_rewrite_rules(false);
     }
 }, 99);
+
+// ---------- REST suds/v1/seo (token do Planner): a palavra principal de cada página, lida e gravada pelo pool ----------
+// Com o Rank Math ou o SEOPress ativo, a palavra é a dele (é o que a caixa dele mostra e analisa): o Planner lê e grava
+// no campo dele, como primeira da lista, sem tirar as outras. Com o SEO do plugin, a _suds_seo_kw (vazia, a herdada).
+// Com outro plugin de SEO (Yoast...), só lê o que houver e não grava.
+function suds_planner_seo_kw_campo() {
+    $c = suds_planner_seo_conflito();
+    if ($c === 'Rank Math') { return 'rank_math_focus_keyword'; }
+    if ($c === 'SEOPress') { return '_seopress_analysis_target_kw'; }
+    return $c === '' ? '_suds_seo_kw' : '';
+}
+
+function suds_planner_seo_kw_rest($post) {
+    $campo = suds_planner_seo_kw_campo();
+    if ($campo === '' || $campo === '_suds_seo_kw') { return suds_planner_seo_valor($post, 'kw'); }
+    $v = get_post_meta($post->ID, $campo, true);
+    $kw = is_string($v) ? trim(explode(',', $v)[0]) : '';
+    return ['valor' => $kw, 'origem' => $kw === '' ? '' : ($campo === 'rank_math_focus_keyword' ? 'rank_math' : 'seopress')];
+}
+
+function suds_planner_seo_rest_ler(WP_REST_Request $req) {
+    // campos=kw: o único campo por enquanto
+    $pagina = max(1, (int) $req->get_param('pagina'));
+    $por = min(100, max(1, (int) ($req->get_param('por_pagina') ?: 100)));
+    $q = new WP_Query(['post_type' => suds_planner_seo_tipos(), 'post_status' => 'publish', 'posts_per_page' => $por, 'paged' => $pagina,
+                       'orderby' => 'ID', 'order' => 'ASC', 'ignore_sticky_posts' => true, 'suppress_filters' => true]);
+    $itens = [];
+    foreach ($q->posts as $p) {
+        $kw = suds_planner_seo_kw_rest($p);
+        $itens[] = ['id' => $p->ID, 'tipo' => $p->post_type, 'url' => get_permalink($p), 'titulo' => suds_planner_seo_titulo_post($p),
+                    'kw' => $kw['valor'], 'kw_fonte' => $kw['origem']];
+    }
+    return ['itens' => $itens, 'mais' => $pagina < (int) $q->max_num_pages, 'total' => (int) $q->found_posts,
+            'seo' => suds_planner_seo_conflito() ?: 'SUDS Planner'];
+}
+
+function suds_planner_seo_rest_gravar(WP_REST_Request $req) {
+    $id = (int) $req->get_param('id');
+    $p = $id > 0 ? get_post($id) : null;
+    if (!$p || !in_array($p->post_type, suds_planner_seo_tipos(), true) || in_array($p->post_status, ['trash', 'auto-draft', 'inherit'], true)) {
+        return new WP_Error('suds_post', 'página não encontrada', ['status' => 404]);
+    }
+    // vírgula separa palavras no Rank Math e no SEOPress: dentro de uma palavra vira espaço
+    $kw = mb_substr(trim(preg_replace('/\s+/u', ' ', str_replace(',', ' ', sanitize_text_field((string) $req->get_param('kw'))))), 0, 120);
+    if ($kw === '') { return new WP_Error('suds_kw', 'palavra principal vazia', ['status' => 400]); }
+    $campo = suds_planner_seo_kw_campo();
+    if ($campo === '') {
+        return new WP_Error('suds_seo', 'o SEO do site é do ' . suds_planner_seo_conflito() . ': o Planner não grava nele', ['status' => 409]);
+    }
+    if ($campo === '_suds_seo_kw') {
+        update_post_meta($id, $campo, $kw);
+    } else {
+        $atual = get_post_meta($id, $campo, true);
+        $lista = [$kw];
+        foreach (array_slice(explode(',', is_string($atual) ? $atual : ''), 1) as $x) {
+            $x = trim($x);
+            if ($x !== '' && mb_strtolower($x) !== mb_strtolower($kw)) { $lista[] = $x; }
+        }
+        update_post_meta($id, $campo, implode(',', $lista));
+    }
+    $v = suds_planner_seo_kw_rest($p);
+    return ['id' => $id, 'kw' => $v['valor'], 'kw_fonte' => $v['origem']];
+}
+
+add_action('rest_api_init', function () {
+    register_rest_route('suds/v1', '/seo', [
+        ['methods' => 'GET', 'permission_callback' => 'suds_planner_check_token', 'callback' => 'suds_planner_seo_rest_ler'],
+        ['methods' => 'POST', 'permission_callback' => 'suds_planner_check_token', 'callback' => 'suds_planner_seo_rest_gravar'],
+    ]);
+});
 
 // ---------- admin: caixa no editor, colunas e edição rápida ----------
 function suds_planner_seo_salvar_post($id) {
@@ -1083,6 +1338,7 @@ function suds_planner_seo_campos() {
               'Store' => 'Loja (Store)', 'HairSalon' => 'Salão ou barbearia (HairSalon)', 'Person' => 'Pessoa (Person)'];
     return [
         'desligado'     => ['check', 'Desligar o SEO do plugin', 'Use se o site tiver outro jeito de cuidar do SEO.'],
+        'herdar'        => ['herdar', 'Herdar do plugin antigo', 'O plugin de SEO que o site usava antes do SUDS Planner: só os dados dele valem (os do outro, de antes de uma troca, ficam de fora).'],
         'sep'           => ['texto', 'Separador do título', ''],
         'modelo_titulo' => ['texto', 'Modelo do título', 'Ex.: %title% %sep% %sitename%. Vale quando o post não tem título SEO.'],
         'modelo_desc'   => ['texto', 'Modelo da descrição', 'Ex.: %excerpt%.'],
@@ -1117,6 +1373,7 @@ function suds_planner_seo_sanitizar_cfg($in) {
         switch ($c[0]) {
             case 'check': $v = $v ? '1' : ''; break;
             case 'trio': $v = in_array($v, ['1', '0'], true) ? $v : ''; break;
+            case 'herdar': $v = in_array($v, ['rank_math', 'seopress', 'ambos'], true) ? $v : ''; break;
             case 'url': $v = esc_url_raw(trim($v)); break;
             case 'textarea': $v = sanitize_textarea_field($v); break;
             case 'select': $v = isset($c[3][$v]) || preg_match('/^[A-Za-z]+$/', $v) ? $v : ''; break;
@@ -1162,6 +1419,14 @@ function suds_planner_seo_config_html() {
                 $atual = $k === 'sem_base' ? suds_planner_seo_sem_base() : suds_planner_seo_anexo_vai_ao_post();
                 printf('<select id="suds_seo_cfg_%1$s" name="%2$s"><option value="" %3$s>Como já estava (hoje: %4$s)</option><option value="1" %5$s>Sim</option><option value="0" %6$s>Não</option></select>',
                        esc_attr($k), esc_attr($nome), selected($v, '', false), esc_html($atual ? 'sim' : 'não'), selected($v, '1', false), selected($v, '0', false));
+                break;
+            case 'herdar':
+                $auto = get_option('suds_planner_seo_de');
+                $nomes = ['rank_math' => 'Rank Math', 'seopress' => 'SEOPress', 'ambos' => 'os dois, o Rank Math primeiro'];
+                printf('<select id="suds_seo_cfg_%1$s" name="%2$s"><option value="" %3$s>Automático (hoje: %4$s)</option>', esc_attr($k), esc_attr($nome),
+                       selected($v, '', false), esc_html($nomes[in_array($auto, ['rank_math', 'seopress'], true) ? $auto : 'ambos']));
+                foreach ($nomes as $ok => $ol) { printf('<option value="%s" %s>%s</option>', esc_attr($ok), selected($v, $ok, false), esc_html(ucfirst($ol))); }
+                echo '</select>';
                 break;
             case 'select':
                 $ops = $f[3];

@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: SUDS Planner
- * Description: SEO do site (título, descrição, schema, sitemap e redirecionamentos, herdando o que o Rank Math ou o SEOPress deixaram), prévia pública de rascunhos com a barra de revisão da SUDS, contagem das visitas dos robôs das IAs e evento de formulário enviado para o Google Analytics. Usado pelo SUDS Planner.
- * Version: 1.4
+ * Description: SEO do site (título, descrição, schema, sitemap e redirecionamentos, herdando o que o Rank Math ou o SEOPress deixaram), imagens em WebP com o original guardado, prévia pública de rascunhos com a barra de revisão da SUDS, contagem das visitas dos robôs das IAs e evento de formulário enviado para o Google Analytics. Usado pelo SUDS Planner.
+ * Version: 1.6
  * Author: SUDS
  * Author URI: https://suds.com.br
  * License: GPLv2 or later
@@ -34,14 +34,21 @@
  *   Forminator) manda ao Google Analytics o evento formulario_enviado (gtag; com só o Tag Manager, vai para o dataLayer).
  *   Desliga em Configurações → SUDS Planner.
  * - SEO (includes/seo.php, 1.4): título, descrição, canonical, robots, Open Graph, schema, sitemap, redirecionamentos,
- *   colunas e edição rápida na lista de posts e páginas. Herda o que o Rank Math ou o SEOPress deixaram salvo e fica
- *   desligado enquanto algum plugin de SEO estiver ativo.
+ *   colunas e edição rápida na lista de posts e páginas. Herda o que o Rank Math ou o SEOPress deixaram salvo (1.5.1: só
+ *   o que estava ativo quando o SUDS assumiu) e fica desligado enquanto algum plugin de SEO estiver ativo.
+ * - REST /wp-json/suds/v1/seo (token, 1.5): GET ?pagina=&por_pagina= lista as páginas publicadas com a palavra principal
+ *   (kw, kw_fonte); POST {id, kw} grava a palavra principal (no campo do Rank Math ou do SEOPress, se um deles estiver
+ *   ativo). É o "Ler do site" e o "Gravar no site" do pool de palavras-chave do Planner.
+ * - Imagens em WebP (includes/imagens.php, 1.6): cópia .webp de cada JPG/PNG feita a partir do original (que fica como
+ *   backup), usada no site no lugar dele; tela em Mídia → WebP (SUDS) e REST /wp-json/suds/v1/imagens (token) para o
+ *   Planner listar, converter e reverter.
  */
 if (!defined('ABSPATH')) { exit; }
 
-define('SUDS_PLANNER_VERSION', '1.4');
+define('SUDS_PLANNER_VERSION', '1.6');
 define('SUDS_PLANNER_FILE', __FILE__);
 require_once __DIR__ . '/includes/seo.php';
+require_once __DIR__ . '/includes/imagens.php';
 
 // ---------- configuração: o token e o endereço do Planner ----------
 add_action('admin_menu', function () {
@@ -73,7 +80,9 @@ function suds_planner_settings_page() {
           <p class="description">A barra de revisão só fala com este endereço.</p></td></tr>
           <tr><th scope="row">Google Analytics</th><td><input type="hidden" name="suds_planner_eventos" value="0" />
           <label><input type="checkbox" name="suds_planner_eventos" value="1" <?php checked(suds_planner_eventos()); ?> /> Enviar o evento <code>formulario_enviado</code> quando um formulário do site é enviado com sucesso</label>
-          <p class="description">Elementor, Contact Form 7, WPForms, Gravity Forms, Fluent Forms e Forminator. É a conversão de formulário do relatório da SUDS.</p></td></tr></table>
+          <p class="description">Elementor, Contact Form 7, WPForms, Gravity Forms, Fluent Forms e Forminator. É a conversão de formulário do relatório da SUDS.</p></td></tr>
+          <tr><th scope="row">Imagens em WebP</th><td><a href="<?php echo esc_url(admin_url('upload.php?page=suds-planner-webp')); ?>">Mídia → WebP (SUDS)</a>
+          <p class="description">Converte as imagens em WebP, guarda o original e reverte quando quiser.</p></td></tr></table>
         <?php suds_planner_seo_config_html(); ?>
         <?php submit_button(); ?></form>
       <?php suds_planner_seo_redir_html(); ?>

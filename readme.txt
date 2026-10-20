@@ -1,24 +1,26 @@
 === SUDS Planner ===
 Contributors: sudsmedia
-Tags: seo, schema, sitemap, redirects, ai crawlers
+Tags: seo, schema, sitemap, webp, ai crawlers
 Requires at least: 5.7
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.4
+Stable tag: 1.6
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Site SEO that takes over from Rank Math or SEOPress without losing data, plus draft preview and client review for SUDS Planner.
+SEO that takes over from Rank Math or SEOPress, WebP images with the originals kept, and draft preview and review for SUDS Planner.
 
 == Description ==
 
 SUDS Planner is the content planning tool of the SUDS agency. This plugin connects a client's WordPress site to the Planner:
 
 * **SEO**: SEO title, meta description, canonical, robots, Open Graph and Twitter tags, and schema.org JSON-LD (organization or local business, website, web page, article, author and breadcrumbs) for every page.
-* **Switching from Rank Math or SEOPress without losing anything**: when a post has no SEO title or description of its own, the plugin uses the ones Rank Math or SEOPress saved (including their title templates and variables), and it also keeps their focus keyword, robots and canonical settings, the Search Console and Bing verification codes, the Google Analytics tag they inserted, the "remove /category/ from URLs" and "redirect attachments" settings, and their redirects (imported into the plugin's own table). Their data is never changed or deleted, so reactivating them brings everything back. While Rank Math, Yoast SEO, All in One SEO, SEOPress, The SEO Framework or Slim SEO is active, the plugin's SEO stays off.
+* **Switching from Rank Math or SEOPress without losing anything**: when a post has no SEO title or description of its own, the plugin uses the ones saved by the SEO plugin that was active when it took over (including its title templates and variables; data left behind by an older switch between Rank Math and SEOPress is ignored, and the choice can be changed in the settings), and it also keeps their focus keyword, robots and canonical settings, the Search Console and Bing verification codes, the Google Analytics tag they inserted, the "remove /category/ from URLs" and "redirect attachments" settings, and their redirects (imported into the plugin's own table). The switch never changes or deletes their data, so reactivating them brings everything back. While Rank Math, Yoast SEO, All in One SEO, SEOPress, The SEO Framework or Slim SEO is active, the plugin's SEO stays off.
 * **SEO columns and Quick Edit**: "SEO title" and "SEO description" columns in the posts and pages lists (inherited values shown in gray) and both fields in Quick Edit, with a character counter.
 * **Sitemap**: uses the WordPress core sitemap, without user pages and noindex posts, with last-modified dates. The old sitemap addresses (sitemap_index.xml, sitemaps.xml, post-sitemap.xml...) redirect to it, so the sitemap submitted to Search Console keeps working.
 * **Redirects**: imported ones keep working, and a 301 redirect is created automatically when the address of a published post or page changes.
+* **Focus keyword from the Planner**: SUDS Planner reads and sets the focus keyword of each page (its keyword pool) with the site token. While Rank Math or SEOPress is active, it uses their own focus keyword field.
+* **WebP images**: turns the JPG and PNG images of the media library into WebP copies and shows the copies on the site in place of the originals (image tags, srcset, inline backgrounds and the CSS files that page builders such as Elementor save in uploads). Every copy is made from the original upload, resized for each image size, and never from another copy or a resized JPEG, so there is no added quality loss; an image that was already converted is not converted again. Photos use lossy WebP (quality 86 by default, adjustable: as faithful to the original as the JPEG that WordPress creates, and lighter), PNG images use lossless WebP, and a size stays on the original whenever its WebP is not smaller. The original files are never changed or moved, and the database is not changed: reverting deletes the copies and the site shows the originals again at once (known page caches are cleared). The screen in Media → WebP (SUDS) lists each image with the original and the WebP side by side, with Convert and Revert buttons; SUDS Planner can do the same with the site token. After the first conversion, new uploads are converted automatically. The conversion runs on the site's own server (Imagick or GD with WebP), with no external service. It stays off while EWWW Image Optimizer, ShortPixel, Imagify, WebP Express, Converter for Media, Optimole or another plugin that serves WebP is active.
 
 * **Public draft preview**: a link with a secret code shows that specific unpublished article (draft, pending or scheduled) to anyone who has the link, with the site's normal layout (Elementor included), without logging in.
 * **Review bar**: on that preview, the client selects a passage of the text and comments on it, approves the article or requests changes. Everything goes to the post in the Planner.
@@ -49,6 +51,17 @@ Only to whoever has the link with the article's secret code, and only for that a
 No. Scheduled publishing is done by SUDS Planner through the WordPress REST API, using the application password of the user configured there.
 
 == Changelog ==
+
+= 1.6 =
+* WebP images: WebP copies of the JPG and PNG images, made from the original upload (lossy for photos, lossless for PNG, the original kept when the WebP is not smaller), served on the site in place of the originals, which stay untouched. Revert deletes the copies.
+* Media → WebP (SUDS) screen with the original and the converted image of each upload, Convert and Revert buttons, quality setting and automatic conversion of new uploads.
+* REST /suds/v1/imagens (with the token or an administrator) so SUDS Planner can list, convert and revert.
+* Inherits only from the SEO plugin that was active when SUDS Planner took over (Rank Math or SEOPress): titles, descriptions, robots, canonical, social tags, focus keyword, settings and redirects left behind by an older switch between them no longer show up. Sites that switched on 1.4 or 1.5 are detected by the plugin deactivated last or the one still installed; it can also be set in Settings → SUDS Planner.
+* Custom field variables in inherited templates: %customfield(name)% (Rank Math) and %%_cf_name%% (SEOPress).
+* Only one meta description in the page head: when the theme or another plugin prints its own through wp_head, the plugin keeps just its own (the others stay when the plugin has none).
+* Sitemap and robots follow what Rank Math or SEOPress had: post types and taxonomies they left out of the sitemap, taxonomies set to noindex by default, terms set to noindex and Rank Math's excluded posts and terms lists.
+* Term template variables %%_category_description%%, %%category_description%%, %%tag_title%% and %%tag_description%%.
+* Focus keyword endpoint for SUDS Planner (REST /suds/v1/seo, with the token): lists the published pages with their focus keyword and sets it. While Rank Math or SEOPress is active, it reads and writes their own focus keyword field (as the first keyword, keeping the others).
 
 = 1.4 =
 * SEO: title, meta description, canonical, robots, Open Graph, Twitter and schema.org JSON-LD.
