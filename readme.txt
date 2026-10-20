@@ -4,7 +4,7 @@ Tags: seo, schema, sitemap, webp, ai crawlers
 Requires at least: 5.7
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.6
+Stable tag: 1.8
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -15,12 +15,14 @@ SEO that takes over from Rank Math or SEOPress, WebP images with the originals k
 SUDS Planner is the content planning tool of the SUDS agency. This plugin connects a client's WordPress site to the Planner:
 
 * **SEO**: SEO title, meta description, canonical, robots, Open Graph and Twitter tags, and schema.org JSON-LD (organization or local business, website, web page, article, author and breadcrumbs) for every page.
+* **Schema per post type**: each public post type can add a product, a service, a local business or an article to the page schema. A product takes its name, images, category, model, price and properties from the post: the featured image and image fields, the terms of each taxonomy of the post type, and the rows of an ACF repeater (custom fields work without ACF too). A local business (LocalBusiness or a subtype such as AutoRepair, HairSalon or MedicalClinic) takes its address, phone, email, profiles, map, coordinates, logo, photos and opening hours from fields, and can be shown as a member of the company's network offering a service. The post type page can list its posts (ItemList). By default each post type keeps what Rank Math or SEOPress PRO gave it.
 * **Switching from Rank Math or SEOPress without losing anything**: when a post has no SEO title or description of its own, the plugin uses the ones saved by the SEO plugin that was active when it took over (including its title templates and variables; data left behind by an older switch between Rank Math and SEOPress is ignored, and the choice can be changed in the settings), and it also keeps their focus keyword, robots and canonical settings, the Search Console and Bing verification codes, the Google Analytics tag they inserted, the "remove /category/ from URLs" and "redirect attachments" settings, and their redirects (imported into the plugin's own table). The switch never changes or deletes their data, so reactivating them brings everything back. While Rank Math, Yoast SEO, All in One SEO, SEOPress, The SEO Framework or Slim SEO is active, the plugin's SEO stays off.
 * **SEO columns and Quick Edit**: "SEO title" and "SEO description" columns in the posts and pages lists (inherited values shown in gray) and both fields in Quick Edit, with a character counter.
 * **Sitemap**: uses the WordPress core sitemap, without user pages and noindex posts, with last-modified dates. The old sitemap addresses (sitemap_index.xml, sitemaps.xml, post-sitemap.xml...) redirect to it, so the sitemap submitted to Search Console keeps working.
 * **Redirects**: imported ones keep working, and a 301 redirect is created automatically when the address of a published post or page changes.
+* **Locations**: each location (branch, unit, clinic) with its own page gets a local business in the schema (LocalBusiness, MedicalClinic, Dentist, HairSalon and other types) with name, address, phone, opening hours, coordinates, map and profile links, linked to the site's organization, and the organization lists its locations on the home page. Each page has a "Location" box; empty fields use what Rank Math PRO saved in the page schema. Locations created with Rank Math PRO's Local SEO (its own post type, for example /locations/downtown/) keep working with the same address when Rank Math is no longer active.
 * **Focus keyword from the Planner**: SUDS Planner reads and sets the focus keyword of each page (its keyword pool) with the site token. While Rank Math or SEOPress is active, it uses their own focus keyword field.
-* **WebP images**: turns the JPG and PNG images of the media library into WebP copies and shows the copies on the site in place of the originals (image tags, srcset, inline backgrounds and the CSS files that page builders such as Elementor save in uploads). Every copy is made from the original upload, resized for each image size, and never from another copy or a resized JPEG, so there is no added quality loss; an image that was already converted is not converted again. Photos use lossy WebP (quality 86 by default, adjustable: as faithful to the original as the JPEG that WordPress creates, and lighter), PNG images use lossless WebP, and a size stays on the original whenever its WebP is not smaller. The original files are never changed or moved, and the database is not changed: reverting deletes the copies and the site shows the originals again at once (known page caches are cleared). The screen in Media → WebP (SUDS) lists each image with the original and the WebP side by side, with Convert and Revert buttons; SUDS Planner can do the same with the site token. After the first conversion, new uploads are converted automatically. The conversion runs on the site's own server (Imagick or GD with WebP), with no external service. It stays off while EWWW Image Optimizer, ShortPixel, Imagify, WebP Express, Converter for Media, Optimole or another plugin that serves WebP is active.
+* **WebP images**: turns the JPG and PNG images of the media library into WebP copies and shows the copies on the site in place of the originals (image tags, srcset, inline backgrounds and the CSS files that page builders such as Elementor save in uploads). Every copy is made from the original upload, resized for each image size, and never from another copy or a resized JPEG, so there is no added quality loss; an image that was already converted is not converted again. Photos use lossy WebP (quality 86 by default, adjustable: as faithful to the original as the JPEG that WordPress creates, and lighter), and so do PNG images that are photos (thousands of colors); logos, graphics with text and screenshots in PNG use lossless WebP, and a size stays on the original whenever its WebP is not smaller. The original files are never changed or moved, and the database is not changed: reverting deletes the copies and the site shows the originals again at once (known page caches are cleared). The screen in Media → WebP (SUDS) lists each image with the original and the WebP side by side, with Convert and Revert buttons; SUDS Planner can do the same with the site token. After the first conversion, new uploads are converted automatically. The conversion runs on the site's own server (Imagick or GD with WebP), with no external service. It stays off while EWWW Image Optimizer, ShortPixel, Imagify, WebP Express, Converter for Media, Optimole or another plugin that serves WebP is active.
 
 * **Public draft preview**: a link with a secret code shows that specific unpublished article (draft, pending or scheduled) to anyone who has the link, with the site's normal layout (Elementor included), without logging in.
 * **Review bar**: on that preview, the client selects a passage of the text and comments on it, approves the article or requests changes. Everything goes to the post in the Planner.
@@ -51,6 +53,26 @@ Only to whoever has the link with the article's secret code, and only for that a
 No. Scheduled publishing is done by SUDS Planner through the WordPress REST API, using the application password of the user configured there.
 
 == Changelog ==
+
+= 1.8 =
+* Schema per post type, in Settings → SUDS Planner: none (web page only), Product, Service, LocalBusiness (with a subtype), Article, BlogPosting or NewsArticle. By default, the one Rank Math (default rich snippet of the post type) or SEOPress PRO (automatic schema for the post type) used; without them, posts stay BlogPosting and other types web page only.
+* Product: name (template with the title variables), SEO description, featured image and image fields (ACF or custom fields), brand (the company name or another one), the company as manufacturer, category (terms of a taxonomy or a fixed text), model, one additional property per taxonomy of the post type and one per row of an ACF repeater. Offers only when the price field has a price.
+* Service: name, description, images, the company as provider and category as service type.
+* Local business: subtype, address (street fields joined, city, state, postal code, country), city as area served, phone (Brazilian numbers as +55-DD-NUMBER), email, logo, photos, profiles (sameAs), map link, coordinates, opening hours read from a text field ("Segunda a sexta: 8h às 18h"), the company's network (memberOf) and the service it offers (makesOffer).
+* Optional field that turns the schema off for a post (unchecked or 0), and a field for the description (the SEO description when empty).
+* ItemList of the published posts of a type on its archive page, or on the page with the same address.
+* suds_planner_seo_schema_proprio() tells a site's own schema plugin what SUDS Planner already outputs, so it can stay quiet.
+* Works with locations (1.7): a page marked as a location in its Location box keeps the location's local business, and the schema keeps one node per @id. Opening hours fields also accept the Location box format ("seg-sex 08:00-18:00").
+* WooCommerce products keep WooCommerce's own schema; the front page stays web page only.
+* Changing these settings clears the known page caches.
+
+= 1.7.1 =
+* WebP: a media library item whose file is missing on the server leaves the pending list (shown with an error) instead of being retried forever; the bulk conversion stops when three batches in a row make no progress.
+
+= 1.7 =
+* Locations: local business schema for each location page (type, address, phone, opening hours, coordinates, map and profiles), linked to the organization, which lists its locations on the home page. "Location" box in the page editor; inherits the local business schema saved by Rank Math PRO.
+* Rank Math PRO locations (rank_math_locations) keep their pages and addresses when Rank Math is not active.
+* WebP: PNG images that are photos are converted like photos (lossy), which makes them much lighter; logos, graphics with text and screenshots stay lossless.
 
 = 1.6 =
 * WebP images: WebP copies of the JPG and PNG images, made from the original upload (lossy for photos, lossless for PNG, the original kept when the WebP is not smaller), served on the site in place of the originals, which stay untouched. Revert deletes the copies.

@@ -43,6 +43,23 @@ trait SUDS_Planner_WebP_Alvos {
 class SUDS_Planner_WebP_Imagick extends WP_Image_Editor_Imagick {
     use SUDS_Planner_WebP_Alvos;
 
+    // quantas cores a imagem tem em 200 px amostrados, sem misturar pixels, em 8 bits (foto: milhares; logo, arte com
+    // texto, print: poucas)
+    public function suds_cores() {
+        try {
+            $c = $this->image->getImage();
+            $f = max(1, max($c->getImageWidth(), $c->getImageHeight()) / 200);
+            $c->sampleImage(max(1, (int) round($c->getImageWidth() / $f)), max(1, (int) round($c->getImageHeight() / $f)));
+            $c->setImageDepth(8);
+            $n = (int) $c->getImageColors();
+            $c->clear();
+            $c->destroy();
+            return $n;
+        } catch (Exception $e) {
+            return 0;
+        }
+    }
+
     protected function suds_grava_tamanho($a, $arquivo, $q, $sem_perda) {
         // como o make_subsize do WordPress: redimensiona uma cópia e a imagem carregada volta intacta para o próximo
         $orig = $this->image->getImage();
@@ -94,6 +111,23 @@ class SUDS_Planner_WebP_Imagick extends WP_Image_Editor_Imagick {
 
 class SUDS_Planner_WebP_GD extends WP_Image_Editor_GD {
     use SUDS_Planner_WebP_Alvos;
+
+    public function suds_cores() {
+        $w = imagesx($this->image);
+        $h = imagesy($this->image);
+        $f = max(1, max($w, $h) / 200);
+        $tw = max(1, (int) round($w / $f));
+        $th = max(1, (int) round($h / $f));
+        $t = imagecreatetruecolor($tw, $th);
+        imagealphablending($t, false);
+        imagesavealpha($t, true);
+        imagecopyresized($t, $this->image, 0, 0, 0, 0, $tw, $th, $w, $h);        // amostra, sem misturar pixels
+        $cores = [];
+        for ($y = 0; $y < $th; $y++) {
+            for ($x = 0; $x < $tw; $x++) { $cores[imagecolorat($t, $x, $y)] = 1; }
+        }
+        return count($cores);
+    }
 
     protected function suds_grava_tamanho($a, $arquivo, $q, $sem_perda) {
         $img = $this->_resize($a['w'], $a['h'], $a['crop']);      // imagem nova: a carregada fica intacta

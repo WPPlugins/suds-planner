@@ -12,7 +12,12 @@
  *   /category/ fora da URL e anexos levados ao post, se o plugin antigo fazia isso;
  * - sitemap e robots como o plugin antigo deixava (tipos e taxonomias fora, taxonomia noindex por padrão) e uma meta
  *   description só no <head> (1.5.1);
- * - REST suds/v1/seo (1.5, token do Planner): a palavra principal de cada página, que o pool de palavras-chave lê e grava.
+ * - REST suds/v1/seo (1.5, token do Planner): a palavra principal de cada página, que o pool de palavras-chave lê e grava;
+ * - unidades (includes/unidades.php, 1.7): o negócio local de cada unidade na página dela, ligado à empresa;
+ * - schema por tipo de post (1.8): produto (Product), serviço (Service), negócio local (LocalBusiness e subtipos) ou
+ *   artigo, com os campos do ACF e os termos das taxonomias do tipo, e a lista (ItemList) na página do tipo; sem escolha,
+ *   o que o Rank Math ou o SEOPress davam ao tipo. suds_planner_seo_schema_proprio() diz ao plugin de schema próprio de
+ *   um site o que já sai daqui.
  * Com Rank Math, Yoast, AIOSEO, SEOPress, The SEO Framework ou Slim SEO ativos, nada disto roda (não duplica nada),
  * fora a rota: com o Rank Math ou o SEOPress, ela lê e grava a palavra principal no campo dele.
  * Tudo funciona em qualquer site, com ou sem o token do Planner.
@@ -135,6 +140,7 @@ function suds_planner_seo_herdado($k) {
         case 'org_estado':    return $um($end['addressRegion'] ?? '', $sp('seopress_social_knowledge_region'));
         case 'org_cep':       return $um($end['postalCode'] ?? '', $sp('seopress_social_knowledge_postal_code'));
         case 'org_pais':      return $um($end['addressCountry'] ?? '', $sp('seopress_social_knowledge_country'));
+        case 'unidades_base': return $um($rm('locations_post_type_base'), '');
         case 'imagem':        return $um($rm('open_graph_image'), $sp('seopress_social_facebook_img'));
         case 'verif_google':  return $um(suds_planner_seo_rm('general', 'google_verify'), suds_planner_seo_sp('advanced', 'seopress_advanced_advanced_google'));
         case 'verif_bing':    return $um(suds_planner_seo_rm('general', 'bing_verify'), suds_planner_seo_sp('advanced', 'seopress_advanced_advanced_bing'));
@@ -642,6 +648,408 @@ function suds_planner_seo_migalhas() {
     return $itens;
 }
 
+// ---------- schema por tipo de post (1.7): produto, serviço, negócio local ou artigo, além da página ----------
+// O de cada tipo de post público: o escolhido em Configurações → SUDS Planner; sem escolha, o que o plugin antigo dava
+// ao tipo (Rank Math: pt_<tipo>_default_rich_snippet; SEOPress PRO: esquema automático com a regra "tipo de post igual
+// a"); sem nenhum dos dois, post é BlogPosting e o resto só a página, como na 1.6.
+function suds_planner_seo_schemas() {
+    return ['nenhum' => 'Nenhum (só a página)', 'Product' => 'Produto (Product)', 'Service' => 'Serviço (Service)',
+            'LocalBusiness' => 'Negócio local (LocalBusiness)', 'Article' => 'Artigo (Article)', 'BlogPosting' => 'Post de blog (BlogPosting)',
+            'NewsArticle' => 'Notícia (NewsArticle)'];
+}
+// o que se guarda de cada tipo: [tipo do valor, grupo, rótulo, exemplo, ajuda]. Tipo: schema, nome (modelo com variáveis),
+// texto, campo (nome de um campo do ACF ou personalizado), campos (vários, separados por vírgula), tax, subtipo, check.
+// Grupo: '' (todos), produto, local
+function suds_planner_seo_tipo_campos() {
+    return [
+        'schema'         => ['schema', '', 'Schema', '', ''],
+        'nome'           => ['nome', '', 'Nome', '%title%', 'Com as variáveis do título: %title%, %customfield(campo)%... Ex.: Banda pré-curada %title%. Vazio no post, o título.'],
+        'descricao'      => ['campo', '', 'Campo da descrição', '', 'Vazio (ou vazio no post): a descrição SEO da página.'],
+        'imagens'        => ['campos', '', 'Campos das imagens', '', 'imagem_* vale imagem_1 a imagem_10. A imagem destacada vem primeiro.'],
+        'ativo'          => ['campo', '', 'Campo que liga o schema', '', 'Desmarcado ou 0 no post: o post sai só como página.'],
+        'categoria'      => ['tax', '', 'Categoria (taxonomia)', '', ''],
+        'categoria_fixa' => ['texto', '', 'Categoria quando o post não tem termo', '', ''],
+        'preco'          => ['campo', '', 'Campo do preço', '', 'Sem preço, o schema sai sem oferta (offers).'],
+        'marca'          => ['texto', '', 'Marca', '', 'Do produto ou do serviço oferecido pelo negócio local. Vazio: o nome da empresa.'],
+        'codigo'         => ['campo', 'produto', 'Campo do código', '', 'Vira o modelo (model); vazio no post, o título.'],
+        'repetidor'      => ['campo', 'produto', 'Repetidor do ACF', '', 'Cada linha vira uma propriedade: o rótulo, o valor de um subcampo e os outros subcampos na descrição.'],
+        'rep_rotulo'     => ['texto', 'produto', 'Rótulo de cada linha', '', 'Vazio: o rótulo do repetidor. Ex.: Medida.'],
+        'rep_valor'      => ['campo', 'produto', 'Subcampo do valor', '', 'Vazio: o primeiro.'],
+        'subtipo'        => ['subtipo', 'local', 'Tipo do negócio', 'LocalBusiness', 'Um tipo do schema.org (AutoRepair, HairSalon, MedicalClinic...). A página marcada como unidade (caixa "Unidade") sai com o negócio local da unidade.'],
+        'endereco'       => ['campos', 'local', 'Campos do endereço (rua, número, bairro)', '', 'Juntados com vírgula.'],
+        'cidade'         => ['campo', 'local', 'Campo da cidade', '', 'Também vira a área atendida.'],
+        'estado'         => ['campo', 'local', 'Campo do estado', '', ''],
+        'cep'            => ['campo', 'local', 'Campo do CEP', '', ''],
+        'pais'           => ['texto', 'local', 'País', 'BR', ''],
+        'telefone'       => ['campos', 'local', 'Campos do telefone', '', 'O primeiro preenchido (ex.: telefone, whatsapp).'],
+        'email'          => ['campo', 'local', 'Campo do e-mail', '', ''],
+        'perfis'         => ['campos', 'local', 'Campos dos perfis (sameAs)', '', 'Site, Instagram...'],
+        'mapa'           => ['campo', 'local', 'Campo do link do mapa', '', ''],
+        'lat'            => ['campo', 'local', 'Campo da latitude', '', ''],
+        'lng'            => ['campo', 'local', 'Campo da longitude', '', ''],
+        'logo'           => ['campo', 'local', 'Campo do logo', '', 'Também é a imagem quando não há outra.'],
+        'horarios'       => ['campo', 'local', 'Campo do horário', '', 'Texto, uma linha por faixa: "Segunda a sexta: 8h às 18h", "Sábado: 8h às 12h".'],
+        'rede'           => ['texto', 'local', 'Rede da empresa (memberOf)', '', 'Ex.: Rede Credenciada MOREFLEX. Vira um programa da empresa do site.'],
+        'servico'        => ['texto', 'local', 'Serviço oferecido (makesOffer)', '', 'Ex.: Recapagem de pneus com bandas pré-curadas MOREFLEX.'],
+        'servico_tipo'   => ['texto', 'local', 'Tipo do serviço oferecido', '', 'Ex.: Reforma de pneus.'],
+        'lista'          => ['check', '', 'Lista na página do tipo', '', 'Na página de arquivo do tipo (ou na página com o mesmo endereço), uma lista (ItemList) com os posts.'],
+    ];
+}
+function suds_planner_seo_tcfg($tipo, $k) {
+    $o = get_option('suds_planner_seo_schema', []);
+    return (is_array($o) && isset($o[$tipo][$k]) && is_scalar($o[$tipo][$k])) ? trim((string) $o[$tipo][$k]) : '';
+}
+
+// o schema que o plugin antigo dava ao tipo; tipo '' = ele não dizia, ou dava um que o plugin não gera (evento, receita...)
+function suds_planner_seo_schema_herdado($tipo) {
+    $rm = suds_planner_seo_rm('titles', 'pt_' . $tipo . '_default_rich_snippet');
+    if (is_string($rm) && $rm !== '') {
+        $art = suds_planner_seo_rm('titles', 'pt_' . $tipo . '_default_article_type');
+        $m = ['off' => 'nenhum', 'product' => 'Product', 'service' => 'Service',
+              'article' => in_array($art, ['Article', 'BlogPosting', 'NewsArticle'], true) ? $art : 'Article'];
+        return ['tipo' => $m[$rm] ?? '', 'de' => 'Rank Math'];
+    }
+    $sp = suds_planner_seo_sp_esquema($tipo);
+    return ['tipo' => $sp, 'de' => $sp !== '' ? 'SEOPress' : ''];
+}
+// SEOPress PRO: esquema automático (tipo seopress_schemas) de produto, serviço ou artigo com a regra do tipo de post
+// (guardado por um dia; a troca de estado, quando o SEOPress volta ou sai, apaga)
+function suds_planner_seo_sp_esquema($tipo) {
+    if (!suds_planner_seo_herda('seopress')) { return ''; }
+    $por_tipo = get_transient('suds_planner_seo_sp_esquemas');
+    if (!is_array($por_tipo)) {
+        $por_tipo = [];
+        $ids = get_posts(['post_type' => 'seopress_schemas', 'post_status' => 'publish', 'numberposts' => 50, 'fields' => 'ids']);
+        foreach ($ids as $id) {
+            $art = (string) get_post_meta($id, '_seopress_pro_rich_snippets_article_type', true);
+            $m = ['products' => 'Product', 'services' => 'Service', 'localbusiness' => 'LocalBusiness',
+                  'articles' => in_array($art, ['Article', 'BlogPosting', 'NewsArticle'], true) ? $art : 'Article'];
+            $t = (string) get_post_meta($id, '_seopress_pro_rich_snippets_type', true);
+            if (!isset($m[$t])) { continue; }
+            foreach (suds_planner_seo_sp_regra_tipos(get_post_meta($id, '_seopress_pro_rich_snippets_rules', true)) as $pt) {
+                if (!isset($por_tipo[$pt])) { $por_tipo[$pt] = $m[$t]; }
+            }
+        }
+        set_transient('suds_planner_seo_sp_esquemas', $por_tipo, DAY_IN_SECONDS);
+    }
+    return $por_tipo[$tipo] ?? '';
+}
+// os tipos de post das condições "tipo de post igual a" (grupos de condições, em qualquer nível)
+function suds_planner_seo_sp_regra_tipos($r) {
+    if (!is_array($r)) { return []; }
+    if (($r['filter'] ?? '') === 'post_type' && isset($r['cpt']) && is_string($r['cpt']) && ($r['cond'] ?? 'equal') === 'equal') { return [$r['cpt']]; }
+    $out = [];
+    foreach ($r as $x) { $out = array_merge($out, suds_planner_seo_sp_regra_tipos($x)); }
+    return $out;
+}
+
+// o schema em uso no tipo: o escolhido, o herdado ou o padrão
+function suds_planner_seo_schema_do_tipo($tipo) {
+    $v = suds_planner_seo_tcfg($tipo, 'schema');
+    if (!isset(suds_planner_seo_schemas()[$v])) { $v = suds_planner_seo_schema_herdado($tipo)['tipo']; }
+    if ($v === '') { $v = $tipo === 'post' ? 'BlogPosting' : 'nenhum'; }
+    return $v;
+}
+
+// valor de um campo do post: o do ACF (formatado) ou, sem ele, o campo personalizado
+function suds_planner_seo_campo($id, $nome) {
+    if ($nome === '') { return ''; }
+    if (function_exists('get_field')) {
+        $v = get_field($nome, $id);
+        if ($v !== null && $v !== false && $v !== '' && $v !== []) { return $v; }
+    }
+    return get_post_meta($id, $nome, true);
+}
+// texto de um valor: número ou texto, o rótulo de uma escolha do ACF, uma lista separada por vírgula
+function suds_planner_seo_campo_txt($v) {
+    if (is_array($v) && isset($v['label']) && is_scalar($v['label'])) { $v = $v['label']; }
+    if (is_array($v)) { return implode(', ', array_filter(array_map('suds_planner_seo_campo_txt', array_values($v)), 'strlen')); }
+    return is_scalar($v) && !is_bool($v) ? suds_planner_seo_limpo((string) $v) : '';
+}
+// endereços das imagens de um campo: id do anexo, imagem do ACF, endereço ou galeria (lista deles)
+function suds_planner_seo_campo_imagens($v) {
+    if (is_array($v) && (isset($v['ID']) || isset($v['id']) || isset($v['url']))) { $v = $v['ID'] ?? ($v['id'] ?? $v['url']); }
+    if (is_array($v)) {
+        $u = [];
+        foreach ($v as $x) { $u = array_merge($u, suds_planner_seo_campo_imagens($x)); }
+        return $u;
+    }
+    if (is_numeric($v) && (int) $v > 0) {
+        $x = wp_get_attachment_image_url((int) $v, 'full');
+        return $x ? [$x] : [];
+    }
+    return is_string($v) && preg_match('#^https?://\S+$#i', trim($v)) ? [trim($v)] : [];
+}
+// nomes de campo separados por vírgula; imagem_* vale imagem_1 a imagem_10
+function suds_planner_seo_nomes_campos($s) {
+    $out = [];
+    foreach (preg_split('/[\s,;]+/', (string) $s, -1, PREG_SPLIT_NO_EMPTY) as $n) {
+        if (substr($n, -1) !== '*') { $out[] = $n; continue; }
+        for ($i = 1; $i <= 10; $i++) { $out[] = substr($n, 0, -1) . $i; }
+    }
+    return array_values(array_unique($out));
+}
+// preço de um campo ("R$ 1.234,56", "1234.56") com ponto e duas casas; '' = sem preço
+function suds_planner_seo_preco($v) {
+    $s = preg_replace('/[^0-9,.]/', '', suds_planner_seo_campo_txt($v));
+    if (strpos($s, ',') !== false) { $s = str_replace(',', '.', str_replace('.', '', $s)); }
+    $n = (float) $s;
+    return $n > 0 ? number_format($n, 2, '.', '') : '';
+}
+
+// taxonomias públicas do tipo de post, com o rótulo de cada uma (o nome no singular)
+function suds_planner_seo_taxonomias($tipo) {
+    $out = [];
+    foreach (get_object_taxonomies($tipo, 'objects') as $t) {
+        if (empty($t->public) || $t->name === 'post_format') { continue; }
+        $out[$t->name] = suds_planner_seo_limpo(!empty($t->labels->singular_name) ? $t->labels->singular_name : $t->label);
+    }
+    return $out;
+}
+function suds_planner_seo_termos_nomes($id, $tax) {
+    $t = get_the_terms($id, $tax);
+    if (!is_array($t)) { return []; }
+    return array_values(array_filter(array_map(function ($x) { return suds_planner_seo_limpo($x->name); }, $t), 'strlen'));
+}
+
+// linhas de um repetidor do ACF, com o rótulo dele e o de cada subcampo (sem o ACF, do campo personalizado: nome = a
+// quantidade de linhas, nome_0_subcampo... os valores)
+function suds_planner_seo_repetidor($id, $nome) {
+    $r = ['rotulo' => ucfirst(str_replace(['_', '-'], ' ', $nome)), 'subs' => [], 'linhas' => []];
+    if (function_exists('get_field_object')) {
+        $f = get_field_object($nome, $id, false, false);
+        if (is_array($f)) {
+            if (!empty($f['label'])) { $r['rotulo'] = suds_planner_seo_limpo($f['label']); }
+            foreach ((array) ($f['sub_fields'] ?? []) as $s) {
+                if (is_array($s) && !empty($s['name'])) { $r['subs'][$s['name']] = suds_planner_seo_limpo($s['label'] ?? $s['name']); }
+            }
+        }
+    }
+    $v = function_exists('get_field') ? get_field($nome, $id) : null;
+    if (is_array($v)) {
+        $r['linhas'] = array_values(array_filter($v, 'is_array'));
+        return $r;
+    }
+    $n = min(100, (int) get_post_meta($id, $nome, true));
+    $meta = $n > 0 ? get_post_meta($id) : [];
+    for ($i = 0; $i < $n; $i++) {
+        $p = $nome . '_' . $i . '_';
+        $linha = [];
+        foreach ((array) $meta as $k => $vals) {
+            if (strpos((string) $k, $p) === 0 && is_array($vals) && $vals) { $linha[substr($k, strlen($p))] = maybe_unserialize($vals[0]); }
+        }
+        if ($linha) { $r['linhas'][] = $linha; }
+    }
+    return $r;
+}
+// cada linha do repetidor do tipo vira um PropertyValue: o rótulo, o valor do subcampo escolhido (vazio: o primeiro) e
+// os outros subcampos na descrição
+function suds_planner_seo_props_repetidor($id, $tipo) {
+    $nome = suds_planner_seo_tcfg($tipo, 'repetidor');
+    if ($nome === '') { return []; }
+    $r = suds_planner_seo_repetidor($id, $nome);
+    $rotulo = suds_planner_seo_um(suds_planner_seo_tcfg($tipo, 'rep_rotulo'), $r['rotulo']);
+    $chave = suds_planner_seo_tcfg($tipo, 'rep_valor');
+    $out = [];
+    foreach ($r['linhas'] as $l) {
+        $txt = [];
+        foreach ($l as $k => $v) {
+            $t = suds_planner_seo_campo_txt($v);
+            if ($t !== '') { $txt[(string) $k] = $t; }
+        }
+        $k = $chave !== '' ? $chave : (string) key($txt);
+        if (!isset($txt[$k])) { continue; }
+        $p = ['@type' => 'PropertyValue', 'name' => $rotulo, 'value' => $txt[$k]];
+        unset($txt[$k]);
+        $d = [];
+        foreach ($txt as $sk => $t) { $d[] = ($r['subs'][$sk] ?? ucfirst(str_replace(['_', '-'], ' ', $sk))) . ': ' . $t; }
+        if ($d) { $p['description'] = implode('; ', $d); }
+        $out[] = $p;
+    }
+    return $out;
+}
+
+// telefone brasileiro como +55-DD-NÚMERO (com DDD, com ou sem 55 e 0 na frente); outro formato fica como veio
+function suds_planner_seo_telefone($v) {
+    $t = suds_planner_seo_campo_txt($v);
+    $d = preg_replace('/\D+/', '', $t);
+    if (preg_match('/^0[3589]00/', $d)) { return $t; }       // 0800, 0300...
+    if (strlen($d) > 11 && strpos($d, '55') === 0) { $d = substr($d, 2); }
+    if ((strlen($d) === 11 || strlen($d) === 12) && $d[0] === '0') { $d = substr($d, 1); }
+    return (strlen($d) === 10 || strlen($d) === 11) ? '+55-' . substr($d, 0, 2) . '-' . substr($d, 2) : $t;
+}
+// "Segunda a sexta: 8h às 18h" (uma faixa por linha; "Sábado: 8h às 12h e 13h30 às 17h") → OpeningHoursSpecification.
+// Linha fechada ou que não se entende fica de fora
+function suds_planner_seo_horarios($texto) {
+    $dias = ['seg' => 'Monday', 'ter' => 'Tuesday', 'qua' => 'Wednesday', 'qui' => 'Thursday', 'sex' => 'Friday', 'sab' => 'Saturday', 'dom' => 'Sunday'];
+    $ordem = array_values($dias);
+    $nomes = implode('|', array_keys($dias));
+    $hora = function ($h) {
+        return preg_match('/(\d{1,2})h(\d{2})?/', $h, $m) ? sprintf('%02d:%s', (int) $m[1], isset($m[2]) && $m[2] !== '' ? $m[2] : '00') : '';
+    };
+    $out = [];
+    foreach (preg_split('/\R/', suds_planner_seo_campo_txt_linhas($texto)) as $linha) {
+        $l = strtolower(remove_accents($linha));
+        if (strpos($l, 'fechad') !== false) { continue; }
+        if (!preg_match_all('/(\d{1,2}h\d{0,2})\s*(?:as|a|-|ate)\s*(\d{1,2}h\d{0,2})/', $l, $faixas, PREG_SET_ORDER)) {
+            // o formato da caixa das unidades: "seg-sex 08:00-18:00"
+            foreach (function_exists('suds_planner_unidade_horas_de_texto') ? suds_planner_unidade_horas_de_texto($linha) : [] as $h) {
+                $out[] = ['@type' => 'OpeningHoursSpecification', 'dayOfWeek' => $h['dias'], 'opens' => $h['abre'], 'closes' => $h['fecha']];
+            }
+            continue;
+        }
+        $lista = [];
+        if (preg_match('/\b(' . $nomes . ')[a-z\-]*\.?\s*(?:a|ate|-)\s*(' . $nomes . ')/', $l, $r)) {
+            $i = array_search($dias[$r[1]], $ordem, true);
+            $f = array_search($dias[$r[2]], $ordem, true);
+            $lista = array_slice($ordem, $i, max(1, $f - $i + 1));
+        } elseif (preg_match('/\b(' . $nomes . ')/', $l, $r)) {
+            $lista = [$dias[$r[1]]];
+        }
+        foreach ($lista ? $faixas : [] as $fx) {
+            $abre = $hora($fx[1]);
+            $fecha = $hora($fx[2]);
+            if ($abre && $fecha) { $out[] = ['@type' => 'OpeningHoursSpecification', 'dayOfWeek' => $lista, 'opens' => $abre, 'closes' => $fecha]; }
+        }
+    }
+    return $out;
+}
+// texto de várias linhas de um campo (o campo_txt junta tudo numa linha)
+function suds_planner_seo_campo_txt_linhas($v) {
+    return is_scalar($v) && !is_bool($v) ? html_entity_decode(wp_strip_all_tags((string) $v), ENT_QUOTES, 'UTF-8') : '';
+}
+// o post sai com o schema do tipo? O campo que liga (se houver) desmarcado ou 0 no post: não
+function suds_planner_seo_item_ativo($o) {
+    $c = suds_planner_seo_tcfg($o->post_type, 'ativo');
+    if ($c === '') { return true; }
+    $v = suds_planner_seo_campo($o->ID, $c);
+    return $v === '' || $v === null || (bool) $v;
+}
+
+// tipo de post cuja lista vai na página atual: o arquivo do tipo, ou a página com o endereço dele ('' = nenhum)
+function suds_planner_seo_lista_de() {
+    foreach (suds_planner_seo_tipos() as $t) {
+        if (suds_planner_seo_tcfg($t, 'lista') !== '1') { continue; }
+        if (is_post_type_archive($t)) { return $t; }
+        $obj = get_post_type_object($t);
+        $slugs = [$t];
+        if ($obj && !empty($obj->rewrite['slug'])) { $slugs[] = $obj->rewrite['slug']; }
+        if ($obj && is_string($obj->has_archive ?? null) && $obj->has_archive !== '') { $slugs[] = $obj->has_archive; }
+        if (is_page($slugs)) { return $t; }
+    }
+    return '';
+}
+// a lista (ItemList) dos posts publicados do tipo com o schema ligado, em ordem de título; nome = a rede ou o tipo
+function suds_planner_seo_lista($t, $url) {
+    $posts = get_posts(['post_type' => $t, 'post_status' => 'publish', 'numberposts' => 500, 'orderby' => 'title', 'order' => 'ASC']); // phpcs:ignore WordPress.WP.PostsPerPage.posts_per_page_numberposts -- a lista inteira do tipo, numa consulta, so na pagina da lista
+    $itens = [];
+    foreach ($posts as $p) {
+        if (!suds_planner_seo_item_ativo($p)) { continue; }
+        $itens[] = ['@type' => 'ListItem', 'position' => count($itens) + 1, 'url' => get_permalink($p), 'name' => suds_planner_seo_titulo_post($p)];
+    }
+    if (!$itens) { return null; }
+    $obj = get_post_type_object($t);
+    return ['@type' => 'ItemList', '@id' => $url . '#lista', 'name' => suds_planner_seo_um(suds_planner_seo_tcfg($t, 'rede'), $obj ? $obj->labels->name : $t),
+            'numberOfItems' => count($itens), 'itemListElement' => $itens];
+}
+
+// o que o SEO do plugin põe no schema do tipo ('' = nada além da página; lista = a lista na página do tipo): para o
+// plugin de schema próprio de um site sair do caminho e não duplicar
+function suds_planner_seo_schema_proprio($tipo, $lista = false) {
+    if (!suds_planner_seo_ligado() || suds_planner_seo_cfg('sem_schema') === '1') { return ''; }
+    if ($lista) { return suds_planner_seo_tcfg($tipo, 'lista') === '1' ? 'ItemList' : ''; }
+    $st = suds_planner_seo_schema_do_tipo($tipo);
+    return $st === 'nenhum' ? '' : $st;
+}
+
+// o produto, o serviço ou o negócio local da página: nome, descrição (a do campo ou a do SEO), imagens, categoria e
+// preço; o produto também com marca, fabricante (a empresa), código e propriedades (os termos de cada taxonomia do
+// tipo e as linhas do repetidor); o negócio local com endereço, contato, mapa, horário, rede e serviço oferecido
+function suds_planner_seo_item($st, $o, $url, $desc, $img) {
+    $t = $o->post_type;
+    $org = home_url('/') . '#organization';
+    $cfg = function ($k) use ($t) { return suds_planner_seo_tcfg($t, $k); };
+    $campo = function ($k) use ($o, $cfg) { return suds_planner_seo_campo($o->ID, $cfg($k)); };
+    $sub = $cfg('subtipo');
+    $tipo = $st === 'LocalBusiness' && preg_match('/^[A-Z][A-Za-z]+$/', $sub) ? $sub : $st;
+    $ids = ['Product' => '#product', 'Service' => '#service', 'LocalBusiness' => '#localbusiness'];
+    $nome = suds_planner_seo_vars(suds_planner_seo_um($cfg('nome'), '%title%'), $o);
+    $e = ['@type' => $tipo, '@id' => $url . $ids[$st], 'name' => suds_planner_seo_um($nome, suds_planner_seo_titulo_post($o)), 'url' => $url];
+    $d = suds_planner_seo_um(suds_planner_seo_campo_txt($campo('descricao')), $desc);
+    if ($d !== '') { $e['description'] = $d; }
+    $imgs = [];
+    $dest = get_the_post_thumbnail_url($o, 'full');
+    if ($dest) { $imgs[] = $dest; }
+    foreach (suds_planner_seo_nomes_campos($cfg('imagens')) as $c) {
+        $imgs = array_merge($imgs, suds_planner_seo_campo_imagens(suds_planner_seo_campo($o->ID, $c)));
+    }
+    $logo = $st === 'LocalBusiness' ? suds_planner_seo_campo_imagens($campo('logo')) : [];
+    if (!$imgs) { $imgs = $logo; }
+    if (!$imgs && $img) { $imgs[] = $img['url']; }      // a de compartilhamento da página
+    if ($imgs) { $e['image'] = array_values(array_unique($imgs)); }
+    $taxs = suds_planner_seo_taxonomias($t);
+    $ct = $cfg('categoria');
+    $cat = suds_planner_seo_um(isset($taxs[$ct]) ? implode(', ', suds_planner_seo_termos_nomes($o->ID, $ct)) : '', $cfg('categoria_fixa'));
+    $marca = suds_planner_seo_um($cfg('marca'), suds_planner_seo_get('org_nome'), get_bloginfo('name'));
+    if ($st === 'Service') {
+        $e['provider'] = ['@id' => $org];
+        if ($cat !== '') { $e['serviceType'] = $cat; }
+    } elseif ($st === 'LocalBusiness') {
+        $cidade = suds_planner_seo_campo_txt($campo('cidade'));
+        $rua = [];
+        foreach (suds_planner_seo_nomes_campos($cfg('endereco')) as $c) { $rua[] = suds_planner_seo_campo_txt(suds_planner_seo_campo($o->ID, $c)); }
+        $end = array_filter(['streetAddress' => implode(', ', array_filter($rua, 'strlen')), 'addressLocality' => $cidade,
+                             'addressRegion' => suds_planner_seo_campo_txt($campo('estado')), 'postalCode' => suds_planner_seo_campo_txt($campo('cep'))], 'strlen');
+        if ($end) { $e['address'] = array_merge(['@type' => 'PostalAddress'], $end, ['addressCountry' => suds_planner_seo_um($cfg('pais'), 'BR')]); }
+        if ($cidade !== '') { $e['areaServed'] = ['@type' => 'City', 'name' => $cidade]; }
+        foreach (suds_planner_seo_nomes_campos($cfg('telefone')) as $c) {
+            $tel = suds_planner_seo_telefone(suds_planner_seo_campo($o->ID, $c));
+            if ($tel !== '') { $e['telephone'] = $tel; break; }
+        }
+        $email = suds_planner_seo_campo_txt($campo('email'));
+        if ($email !== '' && is_email($email)) { $e['email'] = $email; }
+        if ($logo) { $e['logo'] = $logo[0]; }
+        $perfis = [];
+        foreach (suds_planner_seo_nomes_campos($cfg('perfis')) as $c) {
+            $u = suds_planner_seo_campo_txt(suds_planner_seo_campo($o->ID, $c));
+            if (preg_match('#^https?://\S+$#i', $u)) { $perfis[] = $u; }
+        }
+        if ($perfis) { $e['sameAs'] = array_values(array_unique($perfis)); }
+        $mapa = suds_planner_seo_campo_txt($campo('mapa'));
+        if (preg_match('#^https?://\S+$#i', $mapa)) { $e['hasMap'] = $mapa; }
+        $lat = str_replace(',', '.', suds_planner_seo_campo_txt($campo('lat')));
+        $lng = str_replace(',', '.', suds_planner_seo_campo_txt($campo('lng')));
+        if (is_numeric($lat) && is_numeric($lng)) { $e['geo'] = ['@type' => 'GeoCoordinates', 'latitude' => (float) $lat, 'longitude' => (float) $lng]; }
+        $h = suds_planner_seo_horarios($campo('horarios'));
+        if ($h) { $e['openingHoursSpecification'] = $h; }
+        if ($cfg('rede') !== '') { $e['memberOf'] = ['@type' => 'ProgramMembership', 'programName' => $cfg('rede'), 'hostingOrganization' => ['@id' => $org]]; }
+        if ($cfg('servico') !== '') {
+            $s = ['@type' => 'Service', 'name' => $cfg('servico')];
+            if ($cfg('servico_tipo') !== '') { $s['serviceType'] = $cfg('servico_tipo'); }
+            $s['brand'] = ['@type' => 'Brand', 'name' => $marca];
+            $e['makesOffer'] = ['@type' => 'Offer', 'itemOffered' => $s];
+        }
+    } else {
+        $e['brand'] = ['@type' => 'Brand', 'name' => $marca];
+        $e['manufacturer'] = ['@id' => $org];
+        if ($cfg('codigo') !== '') { $e['model'] = suds_planner_seo_um(suds_planner_seo_campo_txt($campo('codigo')), suds_planner_seo_titulo_post($o)); }
+        if ($cat !== '') { $e['category'] = $cat; }
+        $props = [];
+        foreach ($taxs as $tax => $rotulo) {
+            $n = $tax === $ct ? [] : suds_planner_seo_termos_nomes($o->ID, $tax);
+            if ($n) { $props[] = ['@type' => 'PropertyValue', 'name' => $rotulo, 'value' => implode(', ', $n)]; }
+        }
+        $props = array_merge($props, suds_planner_seo_props_repetidor($o->ID, $t));
+        if ($props) { $e['additionalProperty'] = $props; }
+    }
+    $preco = $st === 'LocalBusiness' ? '' : suds_planner_seo_preco($campo('preco'));
+    if ($preco !== '') {        // sem preço, sem offers: oferta sem preço é erro no Google
+        $e['offers'] = ['@type' => 'Offer', 'price' => $preco, 'priceCurrency' => 'BRL', 'url' => $url, 'seller' => ['@id' => $org]];
+    }
+    $e['mainEntityOfPage'] = ['@id' => $url . '#webpage'];
+    return $e;
+}
+
 function suds_planner_seo_schema($desc) {
     if (suds_planner_seo_cfg('sem_schema') === '1') { return; }
     $home = home_url('/');
@@ -674,16 +1082,26 @@ function suds_planner_seo_schema($desc) {
             $g[] = $im;
             $pag['primaryImageOfPage'] = ['@id' => $url . '#primaryimage'];
         }
+        $lt = suds_planner_seo_lista_de();        // a página com o endereço de um tipo de post: a lista dele
+        $il = $lt !== '' ? suds_planner_seo_lista($lt, $url) : null;
+        if ($il) { $pag['mainEntity'] = ['@id' => $il['@id']]; }
         $g[] = $pag;
         $lista = [];
         foreach (suds_planner_seo_migalhas() as $i => $m) {
             $lista[] = ['@type' => 'ListItem', 'position' => $i + 1, 'name' => $m['nome'], 'item' => is_string($m['url']) ? $m['url'] : ''];
         }
         $g[] = ['@type' => 'BreadcrumbList', '@id' => $url . '#breadcrumb', 'itemListElement' => $lista];
-        if ($o->post_type === 'post') {
+        if ($il) { $g[] = $il; }
+        // o schema do tipo de post; a página inicial fica só como página, e o produto da loja é o do WooCommerce
+        $st = is_front_page() || !suds_planner_seo_item_ativo($o) ? 'nenhum' : suds_planner_seo_schema_do_tipo($o->post_type);
+        if ($st === 'Product' && $o->post_type === 'product' && class_exists('WooCommerce')) { $st = 'nenhum'; }
+        // marcado como unidade na caixa do post (includes/unidades.php): o negócio local é o da unidade
+        if ($st === 'LocalBusiness' && function_exists('suds_planner_unidade_propria') && (string) (suds_planner_unidade_propria($o)['ativo'] ?? '') === '1') { $st = 'nenhum'; }
+        if (in_array($st, ['Product', 'Service', 'LocalBusiness'], true)) { $g[] = suds_planner_seo_item($st, $o, $url, $desc, $img); }
+        if (in_array($st, ['Article', 'BlogPosting', 'NewsArticle'], true)) {
             $autor = get_userdata((int) $o->post_author);
             $art = [
-                '@type' => 'BlogPosting', '@id' => $url . '#article', 'headline' => mb_substr($titulo, 0, 110),
+                '@type' => $st, '@id' => $url . '#article', 'headline' => mb_substr($titulo, 0, 110),
                 'datePublished' => $pag['datePublished'], 'dateModified' => $pag['dateModified'], 'publisher' => ['@id' => $org],
                 'mainEntityOfPage' => ['@id' => $url . '#webpage'], 'isPartOf' => ['@id' => $url . '#webpage'], 'inLanguage' => $lang,
             ];
@@ -702,10 +1120,33 @@ function suds_planner_seo_schema($desc) {
             }
             $g[] = $art;
         }
+    } elseif (is_post_type_archive() && ($lt = suds_planner_seo_lista_de()) !== '') {
+        // arquivo do tipo com a lista ligada: a página da coleção e a lista
+        $url = suds_planner_seo_url_atual();
+        $il = suds_planner_seo_lista($lt, $url);
+        if ($il) {
+            $cp = ['@type' => 'CollectionPage', '@id' => $url . '#webpage', 'url' => $url, 'name' => suds_planner_seo_limpo(wp_get_document_title()),
+                   'isPartOf' => ['@id' => $site], 'inLanguage' => $lang, 'mainEntity' => ['@id' => $il['@id']]];
+            if ($desc !== '') { $cp['description'] = $desc; }
+            array_push($g, $cp, $il);
+        }
     }
-    $json = wp_json_encode(['@context' => 'https://schema.org', '@graph' => $g], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG);
+    $g = apply_filters('suds_planner_seo_grafo', $g, $o, $org);      // includes/unidades.php: o negócio local de cada unidade
+    $json = wp_json_encode(['@context' => 'https://schema.org', '@graph' => array_values($g)], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG);
     if ($json) { wp_print_inline_script_tag($json, ['type' => 'application/ld+json', 'class' => 'suds-planner-schema']); }
 }
+
+// um nó por @id: o do schema por tipo de post (montado antes) fica e o repetido que um filtro trouxer sai (a unidade que só
+// o schema velho do Rank Math indicava, num tipo de post que já sai como negócio local)
+add_filter('suds_planner_seo_grafo', function ($g) {
+    $vistos = [];
+    foreach ($g as $i => $x) {
+        $id = is_array($x) && isset($x['@id']) && is_string($x['@id']) ? $x['@id'] : '';
+        if ($id === '') { continue; }
+        if (isset($vistos[$id])) { unset($g[$i]); } else { $vistos[$id] = true; }
+    }
+    return $g;
+}, 99);
 
 // ---------- breadcrumbs: os shortcodes do Rank Math e do SEOPress continuam funcionando (sem eles, o texto cru aparece) ----------
 function suds_planner_seo_breadcrumb_html() {
@@ -1120,6 +1561,7 @@ function suds_planner_seo_redir_por_origem() {
     delete_transient('suds_planner_seo_redir_outros');
     delete_transient('suds_planner_seo_noindex');
     delete_transient('suds_planner_seo_termos_fora');
+    delete_transient('suds_planner_seo_sp_esquemas');
 }
 
 // ---------- troca de estado: o plugin antigo saiu (importa os redirecionamentos) e regras de URL a refazer ----------
@@ -1355,6 +1797,7 @@ function suds_planner_seo_campos() {
         'org_cep'       => ['texto', 'CEP', ''],
         'org_pais'      => ['texto', 'País', 'Ex.: BR.'],
         'perfis'        => ['linhas', 'Perfis da empresa (um endereço por linha)', 'Instagram, Google Meu Negócio, LinkedIn, YouTube, Doctoralia...'],
+        'unidades_base' => ['texto', 'Endereço das unidades do Rank Math', 'Só para as unidades criadas no Rank Math PRO: a parte do endereço antes do nome da unidade (unidades em /unidades/moema/). Cada unidade se edita na própria página, na caixa "Unidade".'],
         'imagem'        => ['url', 'Imagem padrão de compartilhamento', 'Usada quando a página não tem imagem destacada.'],
         'ga4'           => ['texto', 'Google Analytics 4 (ID G-...)', 'Só se nenhum outro plugin ou o tema já põe o Google Analytics no site.'],
         'verif_google'  => ['texto', 'Verificação do Google Search Console', 'O código do meta google-site-verification.'],
@@ -1445,6 +1888,117 @@ function suds_planner_seo_config_html() {
                        esc_attr($k), esc_attr($nome), esc_attr($v), esc_attr($h));
         }
         if ($f[0] !== 'check' && $f[2] !== '') { echo '<p class="description">' . esc_html($f[2]) . '</p>'; }
+        echo '</td></tr>';
+    }
+    echo '</table>';
+    suds_planner_seo_schema_tipos_html();
+}
+
+// schema por tipo de post (1.7), guardado em suds_planner_seo_schema: [tipo de post => [schema, nome, imagens...]]
+function suds_planner_seo_sanitizar_schema($in) {
+    $in = is_array($in) ? $in : [];
+    $out = [];
+    foreach (suds_planner_seo_tipos() as $t) {
+        $c = isset($in[$t]) && is_array($in[$t]) ? $in[$t] : [];
+        $l = [];
+        foreach (suds_planner_seo_tipo_campos() as $k => $f) {
+            $v = isset($c[$k]) && is_scalar($c[$k]) ? trim((string) $c[$k]) : '';
+            switch ($f[0]) {
+                case 'schema': $v = isset(suds_planner_seo_schemas()[$v]) ? $v : ''; break;
+                case 'tax': $v = isset(suds_planner_seo_taxonomias($t)[$v]) ? $v : ''; break;
+                case 'subtipo': $v = preg_match('/^[A-Z][A-Za-z]+$/', $v) ? $v : ''; break;
+                case 'check': $v = $v ? '1' : ''; break;
+                case 'campo': $v = preg_replace('/[^A-Za-z0-9_-]/', '', $v); break;
+                case 'campos': $v = implode(', ', array_filter(preg_replace('/[^A-Za-z0-9_*-]/', '', preg_split('/[\s,;]+/', $v)), 'strlen')); break;
+                // o sanitize_text_field tiraria os %xx das variáveis (%category%, %date%...)
+                case 'nome': $v = trim(preg_replace('/\s+/u', ' ', wp_strip_all_tags($v))); break;
+                default: $v = sanitize_text_field($v);
+            }
+            if ($v !== '') { $l[$k] = $v; }
+        }
+        if ($l) { $out[$t] = $l; }
+    }
+    return $out;
+}
+// schema novo: a página guardada no cache ainda tem o velho
+function suds_planner_seo_schema_mudou() {
+    if (function_exists('suds_planner_webp_limpa_cache')) { suds_planner_webp_limpa_cache(); }
+}
+add_action('add_option_suds_planner_seo_schema', 'suds_planner_seo_schema_mudou');
+add_action('update_option_suds_planner_seo_schema', 'suds_planner_seo_schema_mudou');
+
+// um campo da tela do schema de um tipo (texto, nome de campo, taxonomia ou caixa de marcar)
+function suds_planner_seo_schema_campo_html($t, $k, $f, $exemplo) {
+    $id = 'suds_seo_schema_' . $t . '_' . $k;
+    $nome = 'suds_planner_seo_schema[' . $t . '][' . $k . ']';
+    $v = suds_planner_seo_tcfg($t, $k);
+    echo '<p>';
+    if ($f[0] === 'check') {
+        printf('<label><input type="checkbox" id="%1$s" name="%2$s" value="1" %3$s> %4$s</label>', esc_attr($id), esc_attr($nome), checked($v, '1', false), esc_html($f[2]));
+    } elseif ($f[0] === 'subtipo' && defined('SUDS_PLANNER_UNIDADE_TIPOS')) {      // os tipos de negócio das unidades
+        $ops = SUDS_PLANNER_UNIDADE_TIPOS;
+        if ($v !== '' && !isset($ops[$v])) { $ops[$v] = $v; }
+        printf('<label for="%1$s">%2$s</label><br><select id="%1$s" name="%3$s">', esc_attr($id), esc_html($f[2]), esc_attr($nome));
+        foreach ($ops as $ok => $ol) { printf('<option value="%s" %s>%s</option>', esc_attr($ok === 'LocalBusiness' ? '' : $ok), selected($v === '' ? 'LocalBusiness' : $v, $ok, false), esc_html($ol . ' (' . $ok . ')')); }
+        echo '</select>';
+    } elseif ($f[0] === 'tax') {
+        printf('<label for="%1$s">%2$s</label><br><select id="%1$s" name="%3$s"><option value="">Nenhuma</option>', esc_attr($id), esc_html($f[2]), esc_attr($nome));
+        foreach (suds_planner_seo_taxonomias($t) as $tk => $tl) { printf('<option value="%s" %s>%s</option>', esc_attr($tk), selected($v, $tk, false), esc_html($tl)); }
+        echo '</select>';
+    } else {
+        printf('<label for="%1$s">%2$s</label><br><input type="text" id="%1$s" name="%3$s" class="regular-text" value="%4$s" placeholder="%5$s">',
+               esc_attr($id), esc_html($f[2]), esc_attr($nome), esc_attr($v), esc_attr($exemplo !== '' ? $exemplo : $f[3]));
+    }
+    if ($f[4] !== '') { echo '<br><span class="description">' . esc_html($f[4]) . '</span>'; }
+    echo '</p>';
+}
+
+function suds_planner_seo_schema_tipos_html() {
+    $nomes = suds_planner_seo_schemas();
+    $empresa = suds_planner_seo_um(suds_planner_seo_get('org_nome'), get_bloginfo('name'));
+    $grupos = ['' => 'Produto, serviço ou negócio local: de onde vêm os dados', 'produto' => 'Só do produto', 'local' => 'Só do negócio local'];
+    ?>
+    <h2>Schema por tipo de post</h2>
+    <p>Toda página já sai com a empresa, a página (WebPage) e a trilha (BreadcrumbList); aqui, o que mais entra em cada tipo de post.
+      Automático usa o que o plugin antigo dava ao tipo; sem ele, post sai como post de blog e o resto só como página.
+      Nos campos, use o nome do campo do ACF (ou do campo personalizado); vários, separados por vírgula.</p>
+    <table class="form-table" role="presentation">
+    <?php
+    foreach (suds_planner_seo_tipos() as $t) {
+        $obj = get_post_type_object($t);
+        $id = 'suds_seo_schema_' . $t;
+        $v = suds_planner_seo_tcfg($t, 'schema');
+        $h = suds_planner_seo_schema_herdado($t);
+        $auto = $h['tipo'] !== '' ? $nomes[$h['tipo']] . ', herdado do ' . $h['de'] : $nomes[$t === 'post' ? 'BlogPosting' : 'nenhum'];
+        $em_uso = suds_planner_seo_schema_do_tipo($t);
+        echo '<tr><th scope="row"><label for="' . esc_attr($id) . '">' . esc_html($obj ? $obj->labels->name : $t) . '</label> <code>' . esc_html($t) . '</code></th><td>';
+        printf('<select id="%1$s" name="%2$s"><option value="" %3$s>%4$s</option>', esc_attr($id), esc_attr('suds_planner_seo_schema[' . $t . '][schema]'), selected($v, '', false),
+               esc_html('Automático (hoje: ' . $auto . ')'));
+        foreach ($nomes as $ok => $ol) { printf('<option value="%s" %s>%s</option>', esc_attr($ok), selected($v, $ok, false), esc_html($ol)); }
+        echo '</select>';
+        if ($t === 'product' && class_exists('WooCommerce')) { echo '<p class="description">O produto da loja sai com o schema do WooCommerce.</p>'; }
+        suds_planner_seo_schema_campo_html($t, 'lista', suds_planner_seo_tipo_campos()['lista'], '');
+        foreach ($grupos as $gk => $gl) {
+            $aberto = $gk === '' ? in_array($em_uso, ['Product', 'Service', 'LocalBusiness'], true) : $em_uso === ($gk === 'produto' ? 'Product' : 'LocalBusiness');
+            echo '<details' . ($aberto ? ' open' : '') . '><summary>' . esc_html($gl) . '</summary>';
+            foreach (suds_planner_seo_tipo_campos() as $k => $f) {
+                if ($f[1] !== $gk || in_array($k, ['schema', 'lista'], true)) { continue; }
+                suds_planner_seo_schema_campo_html($t, $k, $f, $k === 'marca' ? $empresa : '');
+            }
+            if ($gk === 'produto' && ($taxs = suds_planner_seo_taxonomias($t))) {
+                echo '<p class="description">' . esc_html('Propriedades do produto (additionalProperty), uma por taxonomia, menos a da categoria: ' . implode(', ', $taxs) . '.') . '</p>';
+            }
+            if ($gk === '' && function_exists('acf_get_field_groups') && function_exists('acf_get_fields')) {
+                $campos = [];
+                foreach ((array) acf_get_field_groups(['post_type' => $t]) as $grupo) {
+                    foreach ((array) acf_get_fields($grupo) as $c) {
+                        if (is_array($c) && !empty($c['name'])) { $campos[] = $c['name'] . ' (' . ($c['type'] ?? '') . ')'; }
+                    }
+                }
+                if ($campos) { echo '<p class="description">' . esc_html('Campos do ACF neste tipo: ' . implode(', ', $campos) . '.') . '</p>'; }
+            }
+            echo '</details>';
+        }
         echo '</td></tr>';
     }
     echo '</table>';

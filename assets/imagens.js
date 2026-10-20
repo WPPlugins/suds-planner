@@ -62,7 +62,7 @@
       el('label', {}, 'Qualidade das fotos ', q),
       el('button', { type: 'button', classe: 'button', onclick: salvar }, 'Salvar'),
       el('p', { classe: 'description', texto: '86 é o padrão: tão fiel ao original quanto o JPG que o site já mostra e uns 30% mais leve (82 deixa mais leve, quase igual). Vale para as próximas conversões; ' +
-        'PNG (logos, artes com texto) é sempre sem perda. Para refazer uma imagem em outra qualidade, reverta e converta de novo: ' +
+        'PNG de logo, arte com texto ou print vai sem perda; PNG que é foto vai como foto. Para refazer uma imagem em outra qualidade, reverta e converta de novo: ' +
         'a cópia nova sai do original.' })));
     app.appendChild(el('div', { classe: 'sw-acoes' },
       el('button', { type: 'button', id: 'sw-converter', classe: 'button button-primary', onclick: converterTodas }, 'Converter as pendentes'),
@@ -192,7 +192,7 @@
     estado.ocupado = true;
     estado.parar = false;
     var total = restam(estado.resumo) || 1;
-    var feitas = 0, erros = 0;
+    var feitas = 0, erros = 0, antes = total, parado = 0;
     aviso('');
     progresso(0, total, rotulo + '…');
     var passo = function () {
@@ -202,6 +202,10 @@
         mostraResumo(j.resumo);
         var falta = restam(j.resumo, j);
         progresso(total - falta, total, rotulo + ': ' + nf0.format(feitas) + ' de ' + nf0.format(total) + (erros ? ' (' + erros + ' com erro)' : ''));
+        // três lotes seguidos sem diminuir o que falta: para (nada de repetir para sempre o que não sai)
+        parado = falta < antes ? 0 : parado + 1;
+        antes = falta;
+        if (parado >= 3) { aviso('Parei: os últimos lotes não diminuíram o que falta. Veja a aba Com erro.', 'warning'); return null; }
         if (!estado.parar && falta > 0 && (j.feitas || []).length) { return passo(); }
         return null;
       });

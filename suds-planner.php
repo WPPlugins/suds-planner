@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: SUDS Planner
- * Description: SEO do site (título, descrição, schema, sitemap e redirecionamentos, herdando o que o Rank Math ou o SEOPress deixaram), imagens em WebP com o original guardado, prévia pública de rascunhos com a barra de revisão da SUDS, contagem das visitas dos robôs das IAs e evento de formulário enviado para o Google Analytics. Usado pelo SUDS Planner.
- * Version: 1.6
+ * Description: SEO do site (título, descrição, schema, sitemap e redirecionamentos, herdando o que o Rank Math ou o SEOPress deixaram), imagens em WebP com o original guardado, unidades como negócio local, schema por tipo de post (produto, serviço, negócio local), prévia pública de rascunhos com a barra de revisão da SUDS, contagem das visitas dos robôs das IAs e evento de formulário enviado para o Google Analytics. Usado pelo SUDS Planner.
+ * Version: 1.8
  * Author: SUDS
  * Author URI: https://suds.com.br
  * License: GPLv2 or later
@@ -42,13 +42,19 @@
  * - Imagens em WebP (includes/imagens.php, 1.6): cópia .webp de cada JPG/PNG feita a partir do original (que fica como
  *   backup), usada no site no lugar dele; tela em Mídia → WebP (SUDS) e REST /wp-json/suds/v1/imagens (token) para o
  *   Planner listar, converter e reverter.
+ * - Unidades (includes/unidades.php, 1.7): cada unidade com a sua página vira um negócio local no schema, ligado à
+ *   empresa; herda o que o Rank Math PRO guardou e mantém no ar as unidades dele (/unidades/<nome>/) sem ele.
+ * - Schema por tipo de post (1.8): cada tipo de post público sai como produto, serviço, negócio local ou artigo, além da
+ *   página, com os dados dos campos do ACF e das taxonomias do tipo, e a lista dos posts na página do tipo; sem escolha,
+ *   o que o Rank Math ou o SEOPress davam ao tipo.
  */
 if (!defined('ABSPATH')) { exit; }
 
-define('SUDS_PLANNER_VERSION', '1.6');
+define('SUDS_PLANNER_VERSION', '1.8');
 define('SUDS_PLANNER_FILE', __FILE__);
 require_once __DIR__ . '/includes/seo.php';
 require_once __DIR__ . '/includes/imagens.php';
+require_once __DIR__ . '/includes/unidades.php';
 
 // ---------- configuração: o token e o endereço do Planner ----------
 add_action('admin_menu', function () {
@@ -68,6 +74,7 @@ add_action('init', function () {
 add_action('admin_init', function () {
     register_setting('suds_planner', 'suds_planner_eventos', ['sanitize_callback' => function ($v) { return $v ? '1' : '0'; }]);
     register_setting('suds_planner', 'suds_planner_seo_cfg', ['sanitize_callback' => 'suds_planner_seo_sanitizar_cfg', 'default' => []]);
+    register_setting('suds_planner', 'suds_planner_seo_schema', ['sanitize_callback' => 'suds_planner_seo_sanitizar_schema', 'default' => []]);
 });
 function suds_planner_settings_page() {
     ?>

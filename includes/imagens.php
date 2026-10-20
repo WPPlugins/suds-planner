@@ -8,7 +8,8 @@
  *   nunca de um .webp nem do JPG reduzido que o WordPress já comprimiu, então não há perda somada. O que já foi
  *   convertido não é convertido de novo (só o que faltar, ou tudo se o arquivo original mudar). Imagem enviada já em
  *   WebP fica como está.
- * - Foto (JPG): WebP com perda na qualidade da tela (86 por padrão). PNG (logo, arte com texto): WebP sem perda.
+ * - Foto (JPG, e PNG que é foto: 4.000 cores ou mais): WebP com perda na qualidade da tela (86 por padrão). PNG de logo,
+ *   arte com texto ou print: WebP sem perda.
  *   Se o WebP não sair menor que o original, aquele tamanho fica no original ("mantida").
  * - No site (nunca no admin, no feed ou nos editores visuais), o endereço de cada imagem que tem cópia passa para o
  *   .webp: img, srcset, fundos no estilo da página e nos dados do Elementor, e os CSS que os construtores gravam em
@@ -225,7 +226,13 @@ function suds_planner_webp_converter($id, $de_novo = false) {
     if ($sit === 'erro' && !$de_novo) { return ['id' => $id, 'situacao' => 'erro', 'erro' => (string) (suds_planner_webp_registro($id)['erro'] ?? '')]; }
     $arq = get_attached_file($id);
     $meta = wp_get_attachment_metadata($id);
-    if (!$arq || !is_file($arq) || !is_array($meta)) { return ['id' => $id, 'situacao' => 'nao', 'erro' => 'o arquivo não está no servidor']; }
+    if (!$arq || !is_file($arq) || !is_array($meta)) {
+        // item da biblioteca sem o arquivo no servidor: sai das pendentes (a fila e o botão não ficam presos nele);
+        // Converter de novo tenta outra vez
+        update_post_meta($id, '_suds_webp', ['v' => 1, 'fonte' => '', 'em' => time(), 'itens' => [], 'falhas' => 2, 'erro' => 'o arquivo não está no servidor']);
+        update_post_meta($id, '_suds_webp_ok', 'erro');
+        return ['id' => $id, 'situacao' => 'erro', 'erro' => 'o arquivo não está no servidor'];
+    }
     $alvos = suds_planner_webp_alvos($arq, $meta);
     $reg = suds_planner_webp_registro($id);
     $fonte = suds_planner_webp_fonte_assinatura($arq);
@@ -253,7 +260,9 @@ function suds_planner_webp_converter($id, $de_novo = false) {
         if (is_wp_error($ed)) {
             $erros[] = $ed->get_error_message();
         } else {
-            $sem_perda = $mime === 'image/png';
+            // PNG que é foto (milhares de cores) vai com perda, como as fotos; logo, arte com texto e print (poucas
+            // cores) vão sem perda. Medido em 20/10: fotos 4.600 a 23.000 cores, gráficos e prints até 200
+            $sem_perda = $mime === 'image/png' && (!method_exists($ed, 'suds_cores') || $ed->suds_cores() < 4000);
             $q = suds_planner_webp_cfg()['qualidade'];
             $res = $ed->suds_webp(array_values($faltam), $q, $sem_perda);
             foreach ($faltam as $rel => $a) {
