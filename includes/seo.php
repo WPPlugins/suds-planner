@@ -9,7 +9,8 @@
  * - o que os relatórios do Planner precisam: a tag do GA4 e a verificação do Search Console que o plugin antigo punha,
  *   e o endereço do sitemap enviado ao Search Console (sitemap_index.xml, sitemaps.xml) respondendo;
  * - URLs que não mudam: redirecionamentos importados, 301 sozinho quando o endereço de um post publicado muda,
- *   /category/ fora da URL e anexos levados ao post, se o plugin antigo fazia isso;
+ *   /category/ fora da URL e anexos levados ao post, se o plugin antigo fazia isso; e os redirecionamentos feitos à mão
+ *   em Configurações → SUDS Planner (1.10: cadastrar, editar, desativar e excluir);
  * - sitemap e robots como o plugin antigo deixava (tipos e taxonomias fora, taxonomia noindex por padrão) e uma meta
  *   description só no <head> (1.5.1);
  * - REST suds/v1/seo (1.5, token do Planner): a palavra principal de cada página, que o pool de palavras-chave lê e grava;
@@ -1324,9 +1325,9 @@ function suds_planner_seo_indexar_ids() {
     if (is_array($ids)) { return $ids; }
     global $wpdb;
     $sql = "SELECT p.ID, p.post_type FROM {$wpdb->posts} p INNER JOIN {$wpdb->postmeta} m ON m.post_id = p.ID WHERE p.post_status = 'publish' AND m.meta_key = %s AND ";
-    $linhas = (array) $wpdb->get_results($wpdb->prepare($sql . 'm.meta_value = %s', '_suds_seo_noindex', '0'), ARRAY_A); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- guardado no transient abaixo
+    $linhas = (array) $wpdb->get_results($wpdb->prepare($sql . 'm.meta_value = %s', '_suds_seo_noindex', '0'), ARRAY_A); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber, PluginCheck.Security.DirectDB.UnescapedDBParameter -- o primeiro %s (meta_key) esta em $sql; guardado no transient abaixo
     if (suds_planner_seo_herda('rank_math')) {
-        $linhas = array_merge($linhas, (array) $wpdb->get_results($wpdb->prepare($sql . 'm.meta_value LIKE %s AND m.meta_value NOT LIKE %s', 'rank_math_robots', '%' . $wpdb->esc_like('"index"') . '%', '%' . $wpdb->esc_like('"noindex"') . '%'), ARRAY_A)); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- guardado no transient abaixo
+        $linhas = array_merge($linhas, (array) $wpdb->get_results($wpdb->prepare($sql . 'm.meta_value LIKE %s AND m.meta_value NOT LIKE %s', 'rank_math_robots', '%' . $wpdb->esc_like('"index"') . '%', '%' . $wpdb->esc_like('"noindex"') . '%'), ARRAY_A)); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber, PluginCheck.Security.DirectDB.UnescapedDBParameter -- o primeiro %s (meta_key) esta em $sql; guardado no transient abaixo
     }
     $ids = [];
     $noindex = [];
@@ -1609,6 +1610,32 @@ function suds_planner_seo_redir_vale($r, $consulta) {
     if (($quem === 'logado' && !is_user_logged_in()) || ($quem === 'deslogado' && is_user_logged_in())) { return false; }
     return (string) ($r['params'] ?? '') !== 'exato' || suds_planner_seo_consulta_chave($consulta) === suds_planner_seo_consulta_chave((string) ($r['consulta'] ?? ''));
 }
+// a origem como fica gravada: exato sem barras nas pontas (como o caminho do pedido); começa/contém/termina só sem a barra
+// do começo, para "blog-antigo/" não passar a pegar "blog-antigos"; expressão regular como veio
+function suds_planner_seo_redir_origem($origem, $comparacao) {
+    if ($comparacao === 'regex') { return trim((string) $origem); }
+    if ($comparacao === 'exact') { return trim(rawurldecode((string) $origem), '/'); }
+    return ltrim(rawurldecode((string) $origem), '/');
+}
+// a origem da regra bate no caminho do pedido (sem barras nas pontas)? Devolve o texto em que bateu (na expressão regular,
+// o caminho com ou sem a barra do começo) ou null
+function suds_planner_seo_redir_bate($r, $p) {
+    $o = (string) $r['origem'];
+    switch ($r['comparacao']) {
+        case 'exact': return strtolower($o) === strtolower($p) ? $p : null;
+        case 'contains': return stripos($p, $o) !== false ? $p : null;
+        case 'start': return stripos($p, $o) === 0 ? $p : null;
+        case 'end': return $o !== '' && strtolower(substr($p, -strlen($o))) === strtolower($o) ? $p : null;
+        case 'regex':
+            // o SEOPress confere o caminho com a barra do começo (^/antigo/), o Rank Math sem ela (^antigo/): primeiro o
+            // jeito do plugin de onde a regra veio, depois o outro
+            $re = '~' . str_replace('~', '\~', $o) . '~i';
+            foreach (($r['fonte'] ?? '') === 'seopress' ? ['/' . $p, $p] : [$p, '/' . $p] as $x) {
+                if (@preg_match($re, $x) === 1) { return $x; } // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- expressao cadastrada pode ser invalida
+            }
+    }
+    return null;
+}
 
 /**
  * Grava um redirecionamento (ou devolve o id do igual que já existe). origem: caminho sem barras nas pontas (exact,
@@ -1622,16 +1649,13 @@ function suds_planner_seo_redir_salvar($origem, $destino, $codigo = 301, $compar
     $params = in_array($extra['params'] ?? '', ['exato', 'passa'], true) ? $extra['params'] : '';
     $consulta = $params === 'exato' ? substr(suds_planner_seo_consulta_chave($extra['consulta'] ?? ''), 0, 255) : '';
     $comparacao = in_array($comparacao, ['exact', 'contains', 'start', 'end', 'regex'], true) ? $comparacao : 'exact';
-    // exato: sem barras nas pontas (como o caminho do pedido); começa/contém/termina: só sem a barra do começo,
-    // para "blog-antigo/" não passar a pegar "blog-antigos"
-    if ($comparacao === 'regex') { $origem = trim((string) $origem); }
-    elseif ($comparacao === 'exact') { $origem = trim(rawurldecode((string) $origem), '/'); }
-    else { $origem = ltrim(rawurldecode((string) $origem), '/'); }
+    $origem = suds_planner_seo_redir_origem($origem, $comparacao);
     $codigo = in_array((int) $codigo, [301, 302, 307, 308, 410, 451], true) ? (int) $codigo : 301;
     $destino = trim((string) $destino);
     if ($origem === '' || mb_strlen($origem) > 255 || ($destino === '' && $codigo < 400)) { return 0; }
     $t = suds_planner_seo_redir_tabela();
-    $ja = $wpdb->get_var($wpdb->prepare("SELECT id FROM {$t} WHERE origem = %s AND comparacao = %s AND quem = %s AND consulta = %s AND ativo = 1 LIMIT 1", $origem, $comparacao, $quem, $consulta)); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin ($wpdb->prefix + nome fixo)
+    // o desativado à mão (ativo 2, 1.10) da mesma fonte conta como o mesmo: importar de novo não o põe de volta no ar
+    $ja = $wpdb->get_var($wpdb->prepare("SELECT id FROM {$t} WHERE origem = %s AND comparacao = %s AND quem = %s AND consulta = %s AND (ativo = 1 OR (ativo = 2 AND fonte = %s)) ORDER BY ativo LIMIT 1", $origem, $comparacao, $quem, $consulta, substr((string) $fonte, 0, 20))); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin ($wpdb->prefix + nome fixo)
     delete_transient('suds_planner_seo_redir_outros');
     delete_transient('suds_planner_seo_desvia');
     if ($ja) {
@@ -1726,24 +1750,8 @@ function suds_planner_seo_redir_achar($p, $consulta = '') {
     }
     foreach ($outros as $r) {
         if (!suds_planner_seo_redir_vale($r, $consulta)) { continue; }
-        $o = (string) $r['origem'];
-        $alvo = $p;
-        switch ($r['comparacao']) {
-            case 'contains': $ok = stripos($p, $o) !== false; break;
-            case 'start': $ok = stripos($p, $o) === 0; break;
-            case 'end': $ok = $o !== '' && strtolower(substr($p, -strlen($o))) === strtolower($o); break;
-            case 'regex':
-                // o SEOPress confere o caminho com a barra do começo (^/antigo/), o Rank Math sem ela (^antigo/): primeiro o
-                // jeito do plugin de onde a regra veio, depois o outro
-                $re = '~' . str_replace('~', '\~', $o) . '~i';
-                $ok = false;
-                foreach (($r['fonte'] ?? '') === 'seopress' ? ['/' . $p, $p] : [$p, '/' . $p] as $x) {
-                    if (@preg_match($re, $x) === 1) { $ok = true; $alvo = $x; break; } // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- expressao cadastrada pode ser invalida
-                }
-                break;
-            default: $ok = false;
-        }
-        if ($ok) { return $r + ['alvo' => $alvo]; }
+        $alvo = suds_planner_seo_redir_bate($r, $p);
+        if ($alvo !== null) { return $r + ['alvo' => $alvo]; }
     }
     return null;
 }
@@ -1876,13 +1884,13 @@ add_action('template_redirect', function () {
     }
 }, 2);
 
-// troca de quem herdar: redirecionamentos importados do outro plugin saem do ar (sem apagar; voltam se ele voltar a valer)
-// e a lista de noindex do sitemap é refeita
+// troca de quem herdar: redirecionamentos importados do outro plugin saem do ar (sem apagar; voltam se ele voltar a valer;
+// o desativado à mão, ativo 2, fica como está) e a lista de noindex do sitemap é refeita
 function suds_planner_seo_redir_por_origem() {
     global $wpdb;
     $t = suds_planner_seo_redir_tabela();
     foreach (['rank_math', 'seopress'] as $p) {
-        $wpdb->query($wpdb->prepare("UPDATE {$t} SET ativo = %d WHERE fonte = %s", suds_planner_seo_herda($p) ? 1 : 0, $p)); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin ($wpdb->prefix + nome fixo), so na troca de estado
+        $wpdb->query($wpdb->prepare("UPDATE {$t} SET ativo = %d WHERE fonte = %s AND ativo <> 2", suds_planner_seo_herda($p) ? 1 : 0, $p)); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin ($wpdb->prefix + nome fixo), so na troca de estado
     }
     delete_transient('suds_planner_seo_redir_outros');
     suds_planner_seo_limpa_sitemap();
@@ -2344,28 +2352,327 @@ function suds_planner_seo_schema_tipos_html() {
     echo '</table>';
 }
 
-// lista dos redirecionamentos (só leitura; o Planner cuida deles)
+// ---------- redirecionamentos na tela (1.10): a lista de todos, e os feitos à mão cadastrados, editados, desativados e
+// excluídos aqui. ativo: 1 no ar, 0 fora (importado do plugin que não é o herdado), 2 desativado à mão ----------
+function suds_planner_seo_redir_codigos() {
+    return [301 => '301: mudou de endereço para sempre', 302 => '302: temporário', 307 => '307: temporário, mantém o método',
+            308 => '308: para sempre, mantém o método', 410 => '410: removido (sem Para)', 451 => '451: indisponível por motivo legal (sem Para)'];
+}
+function suds_planner_seo_redir_comparacoes() {
+    return ['exact' => 'Exato', 'start' => 'Começa com', 'contains' => 'Contém', 'end' => 'Termina com', 'regex' => 'Expressão regular'];
+}
+function suds_planner_seo_redir_fontes() {
+    return ['manual' => 'à mão', 'slug' => 'automático (o endereço do post mudou)', 'rank_math' => 'Rank Math', 'seopress' => 'SEOPress'];
+}
+// o host para comparar: sem maiúsculas e sem o www. (www.site e site são o mesmo site)
+function suds_planner_seo_redir_host($url) {
+    return (string) preg_replace('/^www\./', '', strtolower((string) wp_parse_url((string) $url, PHP_URL_HOST)));
+}
+// o De como fica no formulário e nas mensagens
+function suds_planner_seo_redir_de($r) {
+    if ($r['comparacao'] === 'regex') { return (string) $r['origem']; }
+    return '/' . $r['origem'] . ((string) ($r['consulta'] ?? '') !== '' ? '?' . $r['consulta'] : '');
+}
+// lista nova: o cache das regras, os posts que saem do sitemap por redirecionar e as páginas guardadas pelo cache do site
+// (sem isso, a página publicada que ficou no cache seguiria aparecendo no lugar do redirecionamento)
+function suds_planner_seo_redir_mudou() {
+    delete_transient('suds_planner_seo_redir_outros');
+    delete_transient('suds_planner_seo_desvia');
+    if (function_exists('suds_planner_webp_limpa_cache')) { suds_planner_webp_limpa_cache(); }
+}
+
+/**
+ * Confere o redirecionamento do formulário. De: caminho ou endereço deste site (no exato, com ?parâmetros, só vale com
+ * eles) ou a expressão regular; Para: caminho deste site ou endereço completo (outro domínio também), vazio no 410 e no
+ * 451. $id: o que está sendo editado (fica fora das conferências de repetido e de cadeia).
+ * Devolve ['erro' => texto] ou ['linha' => colunas da tabela, 'avisos' => textos].
+ */
+function suds_planner_seo_redir_confere($de, $para, $codigo, $comparacao, $id = 0) {
+    global $wpdb;
+    $comparacao = isset(suds_planner_seo_redir_comparacoes()[$comparacao]) ? (string) $comparacao : 'exact';
+    $codigo = isset(suds_planner_seo_redir_codigos()[(int) $codigo]) ? (int) $codigo : 301;
+    $de = trim((string) $de);
+    $para = trim((string) $para);
+    $site = suds_planner_seo_redir_host(home_url('/'));
+    $consulta = '';
+    $avisos = [];
+    if ($de === '') { return ['erro' => 'Preencha o De: o endereço que vai redirecionar.']; }
+    if ($comparacao === 'regex') {
+        $origem = $de;
+        if (@preg_match('~' . str_replace('~', '\~', $origem) . '~i', '') === false) { return ['erro' => 'De: a expressão regular não é válida.']; } // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- so testa a expressao
+    } else {
+        // o endereço deste site sem o https:// (site.com.br/pagina) também vale
+        if (!preg_match('#^(https?:)?//#i', $de) && preg_match('#^(www\.)?' . preg_quote($site, '#') . '(:\d+)?([/?\#]|$)#i', $de)) { $de = 'http://' . $de; }
+        $u = wp_parse_url($de);
+        if (!is_array($u) || (isset($u['scheme']) && !in_array(strtolower($u['scheme']), ['http', 'https'], true))) {
+            return ['erro' => 'De: use o caminho (/pagina-antiga/) ou o endereço de uma página deste site.'];
+        }
+        if (isset($u['host']) && suds_planner_seo_redir_host($de) !== $site) {
+            return ['erro' => 'De: só endereços deste site (' . $site . ') podem redirecionar daqui. Use o caminho, como /pagina-antiga/.'];
+        }
+        $caminho = (string) ($u['path'] ?? '');
+        $base = rtrim((string) wp_parse_url(home_url('/'), PHP_URL_PATH), '/');     // site em subpasta (/blog)
+        if ($base !== '' && isset($u['host']) && ($caminho === $base || strpos($caminho, $base . '/') === 0)) { $caminho = substr($caminho, strlen($base)); }
+        $origem = suds_planner_seo_redir_origem($caminho, $comparacao);
+        $consulta = (string) ($u['query'] ?? '');
+        if ($consulta !== '' && $comparacao !== 'exact') { return ['erro' => 'De: ?parâmetros só valem na comparação Exato (as outras conferem só o caminho).']; }
+        if ($origem === '') {
+            return ['erro' => $comparacao === 'exact' ? 'De: a página inicial não redireciona daqui. Use o caminho de uma página.' : 'De: escreva o pedaço do caminho que vai ser comparado.'];
+        }
+    }
+    if (mb_strlen($origem) > 255) { return ['erro' => 'De: longo demais (até 255 caracteres).']; }
+    $consulta = suds_planner_seo_consulta_chave($consulta);
+    if (strlen($consulta) > 255) { return ['erro' => 'De: ?parâmetros longos demais.']; }
+
+    $destino = '';
+    if ($codigo < 400) {
+        if ($para === '') { return ['erro' => 'Preencha o Para (/ é a página inicial). Só o 410 e o 451 ficam sem Para.']; }
+        if (preg_match('#^(https?:)?//#i', $para)) {
+            $destino = esc_url_raw($para, ['http', 'https']);
+            if ($destino === '' || !wp_parse_url($destino, PHP_URL_HOST)) { return ['erro' => 'Para: o endereço não é válido.']; }
+            // deste site, fica o caminho: segue valendo se o endereço do site mudar (de http para https, de domínio)
+            if (suds_planner_seo_redir_host($destino) === $site) { $destino = suds_planner_seo_relativo($destino); }
+        } elseif (preg_match('#^[a-z][a-z0-9+.-]*:#i', $para)) {
+            return ['erro' => 'Para: use um caminho deste site ou um endereço com https://.'];
+        } elseif ($para[0] !== '/' && preg_match('#^(?![^/?]*\.(html?|php|aspx?|jsp|pdf)([/?]|$))[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}([/?]|$)#i', $para)) {
+            return ['erro' => 'Para: para outro site, comece com https:// (https://' . $para . ').'];
+        } else {
+            $destino = esc_url_raw('/' . ltrim($para, '/'));
+        }
+        if ($destino === '' || mb_strlen($destino) > 2000) { return ['erro' => 'Para: o endereço não é válido.']; }
+    }
+
+    // laço: o Para (deste site) cai de novo neste De, direto ou pela cadeia dos outros redirecionamentos (até 10 saltos); os
+    // grupos da expressão regular ($1) viram um pedaço qualquer na conferência (vazios, /velho/$1 escaparia de ^velho/)
+    $regra = ['origem' => $origem, 'comparacao' => $comparacao, 'fonte' => 'manual'];
+    $volta = function ($caminho, $q) use ($regra, $origem, $comparacao, $consulta) {
+        if ($comparacao === 'exact') { return strtolower($caminho) === strtolower($origem) && ($consulta === '' || $q === $consulta); }
+        return suds_planner_seo_redir_bate($regra, $caminho) !== null;
+    };
+    $sem_grupos = function ($d) { return (string) preg_replace('/\$\d+|\\\\\d+/', 'x', (string) $d); };
+    $alvo = $destino !== '' ? suds_planner_seo_redir_url($sem_grupos($destino)) : '';
+    $exato = $sem_grupos($destino) === $destino;           // sem grupos: o endereço final é conhecido
+    $saltos = [];
+    $vistos = [];
+    while ($alvo !== '' && suds_planner_seo_redir_host($alvo) === $site) {
+        $dp = suds_planner_seo_caminho_de($alvo);
+        $dq = suds_planner_seo_consulta_chave((string) wp_parse_url($alvo, PHP_URL_QUERY));
+        if ($volta($dp, $dq)) {
+            return ['erro' => $saltos ? 'Laço: o Para volta para o De passando por ' . implode('; ', $saltos) . '.' : 'Laço: o Para cai de novo neste mesmo redirecionamento. Escolha um destino fora do De.'];
+        }
+        if (isset($vistos[$dp . '?' . $dq]) || count($saltos) >= 10) {
+            return ['erro' => 'Laço: o Para cai num laço entre outros redirecionamentos (' . implode('; ', $saltos) . '). Corrija aqueles antes.'];
+        }
+        $vistos[$dp . '?' . $dq] = true;
+        $outro = suds_planner_seo_redir_achar($dp, $dq);
+        if (!$outro || (int) $outro['id'] === (int) $id) {
+            // fim da cadeia: o endereço é uma página do site (ou devia ser)
+            if ($dp !== '' && strpos($dp, 'wp-content/') !== 0 && $exato) {
+                $pid = url_to_postid($alvo);
+                if (!$pid || get_post_status($pid) !== 'publish') {
+                    $avisos[] = 'Não achei um post ou página publicada em ' . ($saltos ? 'que o Para termina (/' . $dp . ')' : 'no Para') . '. Se for uma categoria, uma tag ou outra lista do site, tudo bem; se não, confira o endereço: quem for redirecionado pode cair numa página de erro 404.';
+                }
+            }
+            break;
+        }
+        $saltos[] = suds_planner_seo_redir_de($outro) . ' → ' . ($outro['destino'] !== '' ? $outro['destino'] : $outro['codigo']);
+        if ((int) $outro['codigo'] >= 400) {
+            $avisos[] = sprintf('O Para termina num %d (%s): quem for redirecionado vai ver a página de removido.', (int) $outro['codigo'], suds_planner_seo_redir_de($outro));
+            $saltos = [];
+            break;
+        }
+        $exato = $exato && $sem_grupos($outro['destino']) === $outro['destino'];
+        $alvo = suds_planner_seo_redir_url($sem_grupos($outro['destino']));
+    }
+    if ($saltos) {
+        $avisos[] = sprintf('O Para também redireciona (%s): são %d saltos. Melhor pôr o destino final direto no Para.', implode('; ', $saltos), count($saltos) + 1);
+    }
+
+    $t = suds_planner_seo_redir_tabela();
+    $igual = $wpdb->get_row($wpdb->prepare("SELECT id, fonte, destino FROM {$t} WHERE origem = %s AND comparacao = %s AND quem = '' AND consulta = %s AND ativo = 1 AND id <> %d LIMIT 1", $origem, $comparacao, $consulta, (int) $id), ARRAY_A); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin, tela do admin
+    if ($igual) {
+        return ['erro' => sprintf('Já existe um redirecionamento com esse De (%s, para %s). Mude aquele na lista ou desative-o antes.',
+            suds_planner_seo_redir_fontes()[$igual['fonte']] ?? $igual['fonte'], $igual['destino'] !== '' ? $igual['destino'] : 'sem destino')];
+    }
+
+    // o De é o endereço de uma página publicada: o redirecionamento roda antes dela e passa por cima
+    if ($consulta === '' && in_array($comparacao, ['exact', 'start'], true)) {
+        $c = trim($origem, '/');
+        $pid = url_to_postid(home_url('/' . $c . '/'));
+        if ($pid && get_post_status($pid) === 'publish' && strtolower(suds_planner_seo_caminho_de(get_permalink($pid))) === strtolower($c)) {
+            $avisos[] = sprintf('/%s/ é o endereço de "%s", publicada: o redirecionamento passa por cima dela%s, e quem abrir vai para o Para. Se ela não deve mais aparecer, passe-a para rascunho.',
+                $c, get_the_title($pid), $comparacao === 'start' ? ' (e de tudo o que começa com esse caminho)' : '');
+        }
+    }
+    return ['linha' => ['origem' => $origem, 'comparacao' => $comparacao, 'destino' => $destino, 'codigo' => $codigo,
+                        'params' => $consulta !== '' ? 'exato' : '', 'consulta' => $consulta], 'avisos' => $avisos];
+}
+
+/**
+ * Cadastra, edita, desativa, ativa ou exclui um redirecionamento ($d: op, id, de, para, codigo, comparacao). Só os feitos à
+ * mão se editam; os automáticos também se excluem; os importados só se desativam (excluídos, voltariam na próxima
+ * importação). Devolve ['ok' => texto, 'avisos' => textos] ou ['erro' => texto].
+ */
+function suds_planner_seo_redir_acao($d) {
+    global $wpdb;
+    $t = suds_planner_seo_redir_tabela();
+    $op = (string) ($d['op'] ?? '');
+    $id = (int) ($d['id'] ?? 0);
+    $r = $id ? $wpdb->get_row($wpdb->prepare("SELECT * FROM {$t} WHERE id = %d", $id), ARRAY_A) : null; // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin, tela do admin
+    if ($id && !$r) { return ['erro' => 'Esse redirecionamento não existe mais.']; }
+    if ($op === 'salvar') {
+        if ($r && $r['fonte'] !== 'manual') { return ['erro' => 'Só os redirecionamentos feitos à mão se editam.']; }
+        $c = suds_planner_seo_redir_confere($d['de'] ?? '', $d['para'] ?? '', $d['codigo'] ?? 301, $d['comparacao'] ?? 'exact', $id);
+        if (isset($c['erro'])) { return $c; }
+        $l = $c['linha'];
+        if ($r) {
+            $wpdb->update($t, $l + ['ativo' => 1], ['id' => $id]); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin
+        } else {
+            $id = suds_planner_seo_redir_salvar($l['origem'], $l['destino'], $l['codigo'], $l['comparacao'], 'manual', 0, ['params' => $l['params'], 'consulta' => $l['consulta']]);
+            if (!$id) { return ['erro' => 'Não deu para gravar o redirecionamento.']; }
+            // o desativado à mão com o mesmo De volta ao ar, com os dados novos
+            $wpdb->update($t, ['ativo' => 1], ['id' => $id]); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin
+        }
+        suds_planner_seo_redir_mudou();
+        return ['ok' => ($r ? 'Redirecionamento alterado: ' : 'Redirecionamento criado: ') . suds_planner_seo_redir_de($l) . ' → '
+            . ($l['destino'] !== '' ? $l['destino'] : 'sem destino') . ' (' . $l['codigo'] . ').', 'avisos' => $c['avisos']];
+    }
+    if (!$r) { return ['erro' => 'Escolha um redirecionamento da lista.']; }
+    $nome = suds_planner_seo_redir_de($r) . ' → ' . ($r['destino'] !== '' ? $r['destino'] : 'sem destino');
+    if ($op === 'desativar') {
+        $wpdb->update($t, ['ativo' => 2], ['id' => $id]); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin
+        suds_planner_seo_redir_mudou();
+        return ['ok' => 'Desativado (fica na lista, fora do ar): ' . $nome . '.'];
+    }
+    if ($op === 'ativar') {
+        $igual = $wpdb->get_var($wpdb->prepare("SELECT id FROM {$t} WHERE origem = %s AND comparacao = %s AND quem = %s AND consulta = %s AND ativo = 1 AND id <> %d LIMIT 1", $r['origem'], $r['comparacao'], $r['quem'], $r['consulta'], $id)); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin, tela do admin
+        if ($igual) { return ['erro' => 'Já há outro redirecionamento no ar com esse De: desative aquele antes.']; }
+        // o importado do plugin que não é o herdado volta a ficar fora do ar, como os outros dele
+        $fora = in_array($r['fonte'], ['rank_math', 'seopress'], true) && !suds_planner_seo_herda($r['fonte']);
+        $wpdb->update($t, ['ativo' => $fora ? 0 : 1], ['id' => $id]); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin
+        suds_planner_seo_redir_mudou();
+        return ['ok' => $fora ? 'Reativado, mas fora do ar: neste site o SUDS não herda do ' . (suds_planner_seo_redir_fontes()[$r['fonte']] ?? $r['fonte']) . '.'
+                              : 'Ativado de novo: ' . $nome . '.'];
+    }
+    if ($op === 'excluir') {
+        if (!in_array($r['fonte'], ['manual', 'slug'], true)) { return ['erro' => 'Os importados não se excluem (voltariam na próxima importação): desative.']; }
+        $wpdb->delete($t, ['id' => $id]); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin
+        suds_planner_seo_redir_mudou();
+        return ['ok' => 'Excluído: ' . $nome . '.'];
+    }
+    return ['erro' => 'Ação desconhecida.'];
+}
+
+add_action('admin_post_suds_planner_seo_redir', function () {
+    if (!current_user_can('manage_options')) { wp_die(esc_html('Sem permissão.'), '', ['response' => 403]); }
+    check_admin_referer('suds_planner_seo_redir');
+    $d = [];
+    foreach (['op', 'id', 'de', 'para', 'codigo', 'comparacao'] as $k) {
+        // sem o sanitize_text_field, que tiraria os %xx do caminho e o <...> da expressão regular: cada campo é conferido
+        // em suds_planner_seo_redir_confere e só vai ao banco pelo $wpdb (insert, update e prepare)
+        $v = isset($_POST['suds_redir_' . $k]) && is_scalar($_POST['suds_redir_' . $k]) ? (string) wp_unslash($_POST['suds_redir_' . $k]) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- conferido em suds_planner_seo_redir_confere (caminho com %xx ou expressao regular)
+        $d[$k] = trim((string) preg_replace('/[\x00-\x1F\x7F]+/', '', wp_check_invalid_utf8($v)));
+    }
+    $res = suds_planner_seo_redir_acao($d);
+    if (isset($res['erro']) && $d['op'] === 'salvar') { $res['form'] = $d; }      // o formulário volta preenchido
+    set_transient('suds_planner_seo_redir_msg_' . get_current_user_id(), $res, 5 * MINUTE_IN_SECONDS);
+    $editar = isset($res['form']) && (int) $d['id'] ? '&suds_redir_editar=' . (int) $d['id'] : '';
+    wp_safe_redirect(admin_url('options-general.php?page=suds-planner' . $editar . '#suds-redir'));
+    exit;
+});
+
+// a seção da tela: o resultado da última ação, o formulário (novo ou editando um feito à mão) e a lista
 function suds_planner_seo_redir_html() {
     global $wpdb;
     $t = suds_planner_seo_redir_tabela();
-    $rows = $wpdb->get_results("SELECT origem, comparacao, destino, codigo, fonte, acessos, quem, params, consulta FROM {$t} WHERE ativo = 1 ORDER BY id DESC LIMIT 50", ARRAY_A); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin, tela do admin
+    $rows = $wpdb->get_results("SELECT id, origem, comparacao, destino, codigo, fonte, acessos, ativo, quem, params, consulta FROM {$t} WHERE ativo IN (1, 2) ORDER BY ativo, id DESC LIMIT 100", ARRAY_A); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin, tela do admin
     $n = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$t} WHERE ativo = 1"); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin, tela do admin
-    echo '<h2>Redirecionamentos (' . (int) $n . ')</h2>';
+    $todos = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$t} WHERE ativo IN (1, 2)"); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin, tela do admin
+    $chave = 'suds_planner_seo_redir_msg_' . get_current_user_id();
+    $msg = get_transient($chave);
+    if ($msg !== false) { delete_transient($chave); }
+    $msg = is_array($msg) ? $msg : [];
+    $f = ['id' => 0, 'de' => '', 'para' => '', 'codigo' => 301, 'comparacao' => 'exact'];
+    $editar = isset($_GET['suds_redir_editar']) ? absint(wp_unslash($_GET['suds_redir_editar'])) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- so preenche o formulario; gravar passa pelo nonce
+    if ($editar) {
+        $r = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$t} WHERE id = %d AND fonte = 'manual'", $editar), ARRAY_A); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin, tela do admin
+        if ($r) { $f = ['id' => (int) $r['id'], 'de' => suds_planner_seo_redir_de($r), 'para' => $r['destino'], 'codigo' => (int) $r['codigo'], 'comparacao' => $r['comparacao']]; }
+    }
+    if (isset($msg['form']) && is_array($msg['form'])) { $f = array_merge($f, array_intersect_key($msg['form'], $f)); }
+    $nonce = wp_create_nonce('suds_planner_seo_redir');
+    $acao = admin_url('admin-post.php');
+    $fontes = suds_planner_seo_redir_fontes();
+    $comparacoes = suds_planner_seo_redir_comparacoes();
+    // páginas publicadas cujo endereço é a origem de um redirecionamento exato (ficam por baixo dele)
+    $por_baixo = [];
+    foreach (suds_planner_seo_desvia_ids() as $pid) { $por_baixo[strtolower(suds_planner_seo_caminho_de(get_permalink($pid)))] = get_the_title($pid); }
+    echo '<h2 id="suds-redir">Redirecionamentos (' . (int) $n . ')</h2>';
+    echo '<p>' . esc_html('Os feitos à mão passam por cima de qualquer página do site. A lista também mostra os automáticos (quando o endereço de um post publicado muda) e os importados do Rank Math e do SEOPress.') . '</p>';
+    if (!suds_planner_seo_ligado()) {
+        echo '<div class="notice notice-warning inline"><p>' . esc_html('O SEO do plugin está desligado neste site: os redirecionamentos daqui só valem com ele ligado.') . '</p></div>';
+    }
+    if (!empty($msg['erro'])) { echo '<div class="notice notice-error inline"><p>' . esc_html((string) $msg['erro']) . '</p></div>'; }
+    if (!empty($msg['ok'])) { echo '<div class="notice notice-success inline"><p>' . esc_html((string) $msg['ok']) . '</p></div>'; }
+    foreach ((array) ($msg['avisos'] ?? []) as $a) { echo '<div class="notice notice-warning inline"><p>' . esc_html((string) $a) . '</p></div>'; }
     $avisos = get_option('suds_planner_seo_import_avisos');
     if (is_array($avisos) && $avisos) {
         echo '<div class="notice notice-warning inline"><p>' . esc_html('Não importados do SEOPress (' . count($avisos) . '):') . '</p><ul>';
         foreach ($avisos as $a) { echo '<li>' . esc_html((string) $a) . '</li>'; }
         echo '</ul></div>';
     }
+    ?>
+    <h3><?php echo esc_html($f['id'] ? 'Editar redirecionamento' : 'Novo redirecionamento'); ?></h3>
+    <form method="post" action="<?php echo esc_url($acao); ?>">
+      <input type="hidden" name="action" value="suds_planner_seo_redir" /><input type="hidden" name="suds_redir_op" value="salvar" />
+      <input type="hidden" name="suds_redir_id" value="<?php echo (int) $f['id']; ?>" /><input type="hidden" name="_wpnonce" value="<?php echo esc_attr($nonce); ?>" />
+      <table class="form-table" role="presentation">
+        <tr><th scope="row"><label for="suds_redir_de">De</label></th><td>
+          <input type="text" id="suds_redir_de" name="suds_redir_de" class="regular-text code" value="<?php echo esc_attr($f['de']); ?>" placeholder="/pagina-antiga/" />
+          <p class="description">Caminho ou endereço de uma página deste site. No Exato, com ?parâmetros, só vale com eles.</p></td></tr>
+        <tr><th scope="row"><label for="suds_redir_comparacao">Comparação</label></th><td>
+          <select id="suds_redir_comparacao" name="suds_redir_comparacao"><?php foreach ($comparacoes as $k => $l) { printf('<option value="%s" %s>%s</option>', esc_attr($k), selected($f['comparacao'], $k, false), esc_html($l)); } ?></select>
+          <p class="description">Começa com, contém e termina com conferem o caminho sem a barra do começo. Na expressão regular, $1, $2... levam os grupos ao Para.</p></td></tr>
+        <tr><th scope="row"><label for="suds_redir_para">Para</label></th><td>
+          <input type="text" id="suds_redir_para" name="suds_redir_para" class="regular-text code" value="<?php echo esc_attr($f['para']); ?>" placeholder="/pagina-nova/" />
+          <p class="description">Caminho deste site (/ é a página inicial) ou endereço completo, que pode ser de outro site (https://...). Fica vazio no 410 e no 451.</p></td></tr>
+        <tr><th scope="row"><label for="suds_redir_codigo">Código</label></th><td>
+          <select id="suds_redir_codigo" name="suds_redir_codigo"><?php foreach (suds_planner_seo_redir_codigos() as $k => $l) { printf('<option value="%d" %s>%s</option>', (int) $k, selected((int) $f['codigo'], (int) $k, false), esc_html($l)); } ?></select></td></tr>
+      </table>
+      <?php submit_button($f['id'] ? 'Salvar alterações' : 'Adicionar redirecionamento', 'secondary', 'submit', false); ?>
+      <?php if ($f['id']) { printf(' <a href="%s">%s</a>', esc_url(admin_url('options-general.php?page=suds-planner#suds-redir')), esc_html('Cancelar')); } ?>
+    </form>
+    <?php
     if (!$rows) { echo '<p>Nenhum redirecionamento.</p>'; return; }
-    echo '<table class="widefat striped"><thead><tr><th>De</th><th>Para</th><th>Código</th><th>Origem</th><th>Acessos</th></tr></thead><tbody>';
+    // botão de uma ação da linha (formulário próprio, fora do das configurações)
+    $botao = function ($op, $id, $rotulo, $confirma = '') use ($acao, $nonce) {
+        printf('<form method="post" action="%1$s" style="display:inline"><input type="hidden" name="action" value="suds_planner_seo_redir" /><input type="hidden" name="suds_redir_op" value="%2$s" /><input type="hidden" name="suds_redir_id" value="%3$d" /><input type="hidden" name="_wpnonce" value="%4$s" /><button type="submit" class="button-link%5$s"%6$s>%7$s</button></form>',
+               esc_url($acao), esc_attr($op), (int) $id, esc_attr($nonce), $op === 'excluir' ? ' button-link-delete' : '',
+               $confirma !== '' ? ' onclick="return confirm(' . esc_attr((string) wp_json_encode($confirma)) . ')"' : '', esc_html($rotulo));
+    };
+    echo '<table class="widefat striped" style="margin-top:1em"><thead><tr><th>De</th><th>Para</th><th>Código</th><th>Origem</th><th>Acessos</th><th>Ações</th></tr></thead><tbody>';
     foreach ($rows as $r) {
-        $de = $r['comparacao'] === 'exact' ? '/' . $r['origem'] . ($r['consulta'] !== '' ? '?' . $r['consulta'] : '') : $r['comparacao'] . ': ' . $r['origem'];
+        $ativo = (int) $r['ativo'] === 1;
+        $de = $r['comparacao'] === 'exact' ? suds_planner_seo_redir_de($r) : ($comparacoes[$r['comparacao']] ?? $r['comparacao']) . ': ' . $r['origem'];
         $cond = array_filter([$r['quem'] === 'logado' ? 'só logado' : ($r['quem'] === 'deslogado' ? 'só visitante' : ''),
                               $r['params'] === 'exato' ? 'parâmetros exatos' : ($r['params'] === 'passa' ? 'leva os parâmetros' : '')]);
         if ($cond) { $de .= ' (' . implode(', ', $cond) . ')'; }
-        printf('<tr><td>%s</td><td>%s</td><td>%d</td><td>%s</td><td>%d</td></tr>', esc_html($de), esc_html($r['destino']), (int) $r['codigo'], esc_html($r['fonte']), (int) $r['acessos']);
+        $nota = !$ativo ? 'desativado' : '';
+        if ($ativo && $r['comparacao'] === 'exact' && $r['quem'] === '' && $r['consulta'] === '' && isset($por_baixo[strtolower($r['origem'])])) {
+            $nota = 'passa por cima da página publicada "' . $por_baixo[strtolower($r['origem'])] . '"';
+        }
+        printf('<tr%s><td><code>%s</code>%s</td><td>%s</td><td>%d</td><td>%s</td><td>%d</td><td>', $ativo ? '' : ' style="opacity:.6"', esc_html($de),
+               $nota !== '' ? '<br><small>' . esc_html($nota) . '</small>' : '', $r['destino'] !== '' ? '<code>' . esc_html($r['destino']) . '</code>' : '—',
+               (int) $r['codigo'], esc_html($fontes[$r['fonte']] ?? $r['fonte']), (int) $r['acessos']);
+        if ($r['fonte'] === 'manual') {
+            printf('<a href="%s">%s</a> | ', esc_url(admin_url('options-general.php?page=suds-planner&suds_redir_editar=' . (int) $r['id'] . '#suds-redir')), esc_html('Editar'));
+        }
+        $botao($ativo ? 'desativar' : 'ativar', $r['id'], $ativo ? 'Desativar' : 'Ativar');
+        if (in_array($r['fonte'], ['manual', 'slug'], true)) {
+            echo ' | ';
+            $botao('excluir', $r['id'], 'Excluir', 'Excluir o redirecionamento ' . suds_planner_seo_redir_de($r) . '?');
+        }
+        echo '</td></tr>';
     }
     echo '</tbody></table>';
-    if ($n > 50) { echo '<p class="description">Mostrando os 50 mais recentes.</p>'; }
+    if ($todos > count($rows)) { echo '<p class="description">' . esc_html('Mostrando ' . count($rows) . ' de ' . $todos . ' (os desativados por último).') . '</p>'; }
 }

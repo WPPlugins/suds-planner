@@ -1090,7 +1090,7 @@ function suds_planner_seg_passo_conteudo(array &$e, $ate) {
         while ($c['ids']) {
             $lote = array_slice($c['ids'], 0, 25);
             $linhas = [];
-            foreach ((array) $wpdb->get_results("SELECT ID, post_title, post_type, post_content FROM {$wpdb->posts} WHERE ID IN (" . implode(',', array_map('intval', $lote)) . ')') as $p) {
+            foreach ((array) $wpdb->get_results("SELECT ID, post_title, post_type, post_content FROM {$wpdb->posts} WHERE ID IN (" . implode(',', array_map('intval', $lote)) . ')') as $p) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared -- so ids inteiros (intval), em lotes de 25
                 $linhas[(int) $p->ID] = $p;
             }
             foreach ($lote as $id) {

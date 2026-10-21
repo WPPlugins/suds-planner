@@ -2,7 +2,7 @@
 /**
  * Plugin Name: SUDS Planner
  * Description: SEO do site (título, descrição, schema, sitemap e redirecionamentos, herdando o que o Rank Math ou o SEOPress deixaram), segurança leve contra SEO hack e spam (comentários desligados, login limitado, conferência diária dos arquivos, formulários sem spam), imagens em WebP com o original guardado, unidades como negócio local, schema por tipo de post (produto, serviço, negócio local), prévia pública de rascunhos com a barra de revisão da SUDS, contagem das visitas dos robôs das IAs e evento de formulário enviado para o Google Analytics. Usado pelo SUDS Planner.
- * Version: 1.9.2
+ * Version: 1.10
  * Author: SUDS
  * Author URI: https://suds.com.br
  * License: GPLv2 or later
@@ -36,6 +36,7 @@
  * - SEO (includes/seo.php, 1.4): título, descrição, canonical, robots, Open Graph, schema, sitemap, redirecionamentos,
  *   colunas e edição rápida na lista de posts e páginas. Herda o que o Rank Math ou o SEOPress deixaram salvo (1.5.1: só
  *   o que estava ativo quando o SUDS assumiu) e fica desligado enquanto algum plugin de SEO estiver ativo.
+ *   1.10: redirecionamentos feitos à mão (De, Para, código e comparação) na seção Redirecionamentos das configurações.
  * - REST /wp-json/suds/v1/seo (token, 1.5): GET ?pagina=&por_pagina= lista as páginas publicadas com a palavra principal
  *   (kw, kw_fonte); POST {id, kw} grava a palavra principal (no campo do Rank Math ou do SEOPress, se um deles estiver
  *   ativo). É o "Ler do site" e o "Gravar no site" do pool de palavras-chave do Planner.
@@ -55,7 +56,7 @@
  */
 if (!defined('ABSPATH')) { exit; }
 
-define('SUDS_PLANNER_VERSION', '1.9.2');
+define('SUDS_PLANNER_VERSION', '1.10');
 define('SUDS_PLANNER_FILE', __FILE__);
 require_once __DIR__ . '/includes/seo.php';
 require_once __DIR__ . '/includes/imagens.php';

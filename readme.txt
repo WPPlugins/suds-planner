@@ -4,7 +4,7 @@ Tags: seo, schema, security, webp, sitemap
 Requires at least: 5.7
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.9.2
+Stable tag: 1.10
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -19,7 +19,7 @@ SUDS Planner is the content planning tool of the SUDS agency. This plugin connec
 * **Switching from Rank Math or SEOPress without losing anything**: when a post has no SEO title or description of its own, the plugin uses the ones saved by the SEO plugin that was active when it took over (including its title templates and variables; data left behind by an older switch between Rank Math and SEOPress is ignored, and the choice can be changed in the settings), and it also keeps their focus keyword, robots and canonical settings, the Search Console and Bing verification codes, the Google Analytics tag they inserted, the "remove /category/ from URLs" and "redirect attachments" settings, and their redirects (imported into the plugin's own table). The switch never changes or deletes their data, so reactivating them brings everything back. While Rank Math, Yoast SEO, All in One SEO, SEOPress, The SEO Framework or Slim SEO is active, the plugin's SEO stays off.
 * **SEO columns and Quick Edit**: "SEO title" and "SEO description" columns in the posts and pages lists (inherited values shown in gray) and both fields in Quick Edit, with a character counter.
 * **Sitemap**: uses the WordPress core sitemap, without user pages and noindex posts, with last-modified dates. The old sitemap addresses (sitemap_index.xml, sitemaps.xml, post-sitemap.xml...) redirect to it, so the sitemap submitted to Search Console keeps working.
-* **Redirects**: imported ones keep working, and a 301 redirect is created automatically when the address of a published post or page changes.
+* **Redirects**: add redirects by hand in Settings → SUDS Planner (from a path of the site to a path or to any address, 301, 302, 307, 308, 410 or 451, with exact, starts with, contains, ends with or regex matching), and edit, turn off or delete them there. Imported ones keep working, and a 301 redirect is created automatically when the address of a published post or page changes.
 * **Locations**: each location (branch, unit, clinic) with its own page gets a local business in the schema (LocalBusiness, MedicalClinic, Dentist, HairSalon and other types) with name, address, phone, opening hours, coordinates, map and profile links, linked to the site's organization, and the organization lists its locations on the home page. Each page has a "Location" box; empty fields use what Rank Math PRO saved in the page schema. Locations created with Rank Math PRO's Local SEO (its own post type, for example /locations/downtown/) keep working with the same address when Rank Math is no longer active.
 * **Focus keyword from the Planner**: SUDS Planner reads and sets the focus keyword of each page (its keyword pool) with the site token. While Rank Math or SEOPress is active, it uses their own focus keyword field.
 * **WebP images**: turns the JPG and PNG images of the media library into WebP copies and shows the copies on the site in place of the originals (image tags, srcset, inline backgrounds and the CSS files that page builders such as Elementor save in uploads). Every copy is made from the original upload, resized for each image size, and never from another copy or a resized JPEG, so there is no added quality loss; an image that was already converted is not converted again. Photos use lossy WebP (quality 86 by default, adjustable: as faithful to the original as the JPEG that WordPress creates, and lighter), and so do PNG images that are photos (thousands of colors); logos, graphics with text and screenshots in PNG use lossless WebP, and a size stays on the original whenever its WebP is not smaller. The original files are never changed or moved, and the database is not changed: reverting deletes the copies and the site shows the originals again at once (known page caches are cleared). The screen in Media → WebP (SUDS) lists each image with the original and the WebP side by side, with Convert and Revert buttons; SUDS Planner can do the same with the site token. After the first conversion, new uploads are converted automatically. The conversion runs on the site's own server (Imagick or GD with WebP), with no external service. It stays off while EWWW Image Optimizer, ShortPixel, Imagify, WebP Express, Converter for Media, Optimole or another plugin that serves WebP is active.
@@ -58,6 +58,12 @@ Only to whoever has the link with the article's secret code, and only for that a
 No. Scheduled publishing is done by SUDS Planner through the WordPress REST API, using the application password of the user configured there.
 
 == Changelog ==
+
+= 1.10 =
+* Redirects: new form in Settings → SUDS Planner to add a redirect by hand. "From" is a path or an address of the site (with ?parameters, an exact rule only matches them); "To" is a path of the site or any address, including another domain. Codes 301 (default), 302, 307, 308, 410 and 451 (the last two without a destination); matching is exact (default), starts with, contains, ends with or regex, with $1, $2... taking the groups to the destination.
+* The form refuses an empty origin, the home page as origin, an address of another site, an invalid regex, a destination that falls back into the same rule (directly or through another redirect) and a second active rule with the same origin. It warns when the origin is the address of a published page (the redirect takes precedence over the page), when the destination redirects again, and when the destination is not a published post or page of the site.
+* Redirects list: shows hand-made, automatic and imported redirects, with Edit for hand-made ones, Turn off / Turn on for all, and Delete for hand-made and automatic ones. A redirect turned off by hand stays off when the redirects of Rank Math or SEOPress are imported again or switched on and off. Rows note when an active redirect covers a published page.
+* Every change clears the cached rules, the sitemap's list of redirected posts and the known page caches, so a cached page does not keep showing instead of the new redirect.
 
 = 1.9.2 =
 * SEO: a password-protected post no longer puts anything from its text in the page head. Its meta description, social descriptions, excerpt and custom-field variables, and the product, service or location schema all stay out. The head is the same for every visitor, with or without the password, so no page cache can serve the unlocked version.
@@ -150,6 +156,9 @@ No. Scheduled publishing is done by SUDS Planner through the WordPress REST API,
 * Public draft preview, review bar and client comments mirrored in the editor.
 
 == Upgrade Notice ==
+
+= 1.10 =
+Redirects can now be added, edited, turned off and deleted by hand in Settings → SUDS Planner.
 
 = 1.9.2 =
 Fixes from an external audit: password-protected posts no longer expose their text in the page head, SEO templates and canonical URLs are saved intact, the security check has fewer blind spots and stops on time, and WebP reverts never break cached pages.
