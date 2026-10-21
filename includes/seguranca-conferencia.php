@@ -83,7 +83,15 @@ function suds_planner_seg_conferir($segundos, $do_zero = false) {
     return true;
 }
 
-function suds_planner_seg_achado(array &$e, $tipo, $gravidade, $titulo, $detalhe) {
+// "Conferir agora" (tela e REST): continua a que está no meio, porque site com WP-Cron parado só avança assim; senão
+// começa uma nova. 20 s por chamada: hospedagem lenta corta pedido longo (a Moreflex dava 503).
+function suds_planner_seg_conferir_agora($segundos = 20) {
+    $e = get_option('suds_planner_seg_conf');
+    $meio = is_array($e) && !empty($e['passos']) && (int) ($e['inicio'] ?? 0) > time() - HOUR_IN_SECONDS;
+    return suds_planner_seg_conferir($segundos, !$meio);
+}
+
+function suds_planner_seg_achado(array &$e, $tipo, $gravidade, $titulo, $detalhe, $arquivo = null) {
     $id = substr($tipo . ':' . $detalhe, 0, 300);
     if (isset($e['achados'][$id])) { return; }
     $n = 0;
@@ -92,7 +100,33 @@ function suds_planner_seg_achado(array &$e, $tipo, $gravidade, $titulo, $detalhe
         $e['mais'][$tipo] = (int) ($e['mais'][$tipo] ?? 0) + 1;
         return;
     }
-    $e['achados'][$id] = ['id' => $id, 'tipo' => $tipo, 'gravidade' => $gravidade, 'titulo' => $titulo, 'detalhe' => substr((string) $detalhe, 0, 500)];
+    $a = ['id' => $id, 'tipo' => $tipo, 'gravidade' => $gravidade, 'titulo' => $titulo, 'detalhe' => substr((string) $detalhe, 0, 500)];
+    // o arquivo: caminho a partir da raiz, tamanho e data (para conferir sem FTP; o começo dele sai na REST /arquivo)
+    if ($arquivo && is_file($arquivo)) {
+        $a['arquivo'] = suds_planner_seg_rel(str_replace('\\', '/', (string) $arquivo), ABSPATH);
+        $a['tamanho'] = (int) filesize($arquivo);
+        $a['modificado'] = gmdate('Y-m-d\\TH:i:s\\Z', (int) filemtime($arquivo));
+    }
+    $e['achados'][$id] = $a;
+}
+
+/**
+ * O começo (até 4 KB) de um arquivo que está nos achados da última conferência, como texto: para ver o que é sem FTP e
+ * sem executar. Só arquivo que a conferência apontou; null se não for um deles.
+ */
+function suds_planner_seg_arquivo($caminho) {
+    $caminho = (string) $caminho;
+    foreach (suds_planner_seg_relatorio()['achados'] as $a) {
+        if (empty($a['arquivo']) || $a['arquivo'] !== $caminho || strpos($caminho, '..') !== false) { continue; }
+        $f = strpos($caminho, '/') === 0 ? $caminho : ABSPATH . $caminho;
+        if (!is_file($f) || !is_readable($f)) { return ['caminho' => $caminho, 'existe' => false]; }
+        $h = fopen($f, 'rb'); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- leitura local de no máximo 4 KB
+        $txt = $h ? (string) fread($h, 4096) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- idem
+        if ($h) { fclose($h); } // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- idem
+        return ['caminho' => $caminho, 'existe' => true, 'tamanho' => (int) filesize($f), 'modificado' => gmdate('Y-m-d\\TH:i:s\\Z', (int) filemtime($f)),
+                'inicio' => function_exists('mb_convert_encoding') ? mb_convert_encoding($txt, 'UTF-8', 'UTF-8') : wp_check_invalid_utf8($txt, true)];
+    }
+    return null;
 }
 
 // arquivos de uma pasta (com as subpastas) cujo nome casa com $re; sem seguir atalhos
@@ -141,7 +175,8 @@ function suds_planner_seg_assinatura($f) {
     foreach ($pad as $motivo => $re) {
         if (preg_match($re, $s)) { return $motivo; }
     }
-    $executa = preg_match('/\beval\s*\(|\bassert\s*\(|\bcreate_function\s*\(|\bgzinflate\s*\(|\bstr_rot13\s*\(/i', $s);
+    // bloco codificado e texto em hexadecimal: só em arquivo pequeno (biblioteca grande, como o phpseclib, tem os dois de verdade)
+    $executa = strlen($s) < 61440 && preg_match('/\beval\s*\(|\bassert\s*\(|\bcreate_function\s*\(|\bgzinflate\s*\(|\bstr_rot13\s*\(/i', $s);
     if ($executa && preg_match('/[\'"][A-Za-z0-9+\/=]{3000,}[\'"]/', $s)) { return 'bloco codificado enorme'; }
     if ($executa && preg_match('/(?:\\\\x[0-9a-fA-F]{2}){12,}/', $s)) { return 'texto em hexadecimal'; }
     return '';
@@ -177,7 +212,7 @@ function suds_planner_seg_passo_core(array &$e, $ate) {
             if (isset($somas[$rel])) { continue; }
             $m = suds_planner_seg_assinatura($f);
             suds_planner_seg_achado($e, $m ? 'codigo_suspeito' : 'core_desconhecido', 'alta',
-                $m ? 'Código de invasor (' . $m . ')' : 'Arquivo PHP que não é do WordPress', $rel);
+                $m ? 'Código de invasor (' . $m . ')' : 'Arquivo PHP que não é do WordPress', $rel, $f);
         }
     }
     $e['raiz_core'] = $raiz;
@@ -219,7 +254,7 @@ function suds_planner_seg_confere_plugin(array &$e, $arq, $ver, $nome, $autor) {
     $slug = dirname($arq);
     if ($slug === '.') {      // plugin de um arquivo só (hello.php)
         $m = suds_planner_seg_assinatura(WP_PLUGIN_DIR . '/' . $arq);
-        if ($m) { suds_planner_seg_achado($e, 'codigo_suspeito', 'alta', 'Código de invasor (' . $m . ')', 'plugins/' . $arq); }
+        if ($m) { suds_planner_seg_achado($e, 'codigo_suspeito', 'alta', 'Código de invasor (' . $m . ')', 'plugins/' . $arq, WP_PLUGIN_DIR . '/' . $arq); }
         return;
     }
     $dir = WP_PLUGIN_DIR . '/' . $slug;
@@ -233,23 +268,23 @@ function suds_planner_seg_confere_plugin(array &$e, $arq, $ver, $nome, $autor) {
         if ($somas === false) { suds_planner_seg_achado($e, 'conferencia_incompleta', 'info', 'Não deu para baixar as somas oficiais do plugin', $slug . ' ' . $ver); }
         foreach (suds_planner_seg_arquivos($dir, SUDS_PLANNER_SEG_PHP, 8000) as $f) {
             $m = suds_planner_seg_assinatura($f);
-            if ($m) { suds_planner_seg_achado($e, 'codigo_suspeito', 'alta', 'Código de invasor (' . $m . ')', 'plugins/' . suds_planner_seg_rel($f, WP_PLUGIN_DIR)); }
+            if ($m) { suds_planner_seg_achado($e, 'codigo_suspeito', 'alta', 'Código de invasor (' . $m . ')', 'plugins/' . suds_planner_seg_rel($f, WP_PLUGIN_DIR), $f); }
         }
         return;
     }
     foreach ($somas as $rel => $h) {
         $f = $dir . '/' . $rel;
         if (!is_file($f) || ($proprio && $rel === basename(SUDS_PLANNER_FILE))) { continue; }   // o zip da ficha leva o token no principal
-        if (!suds_planner_seg_hash_ok($f, (array) $h)) { suds_planner_seg_achado($e, 'plugin_modificado', 'alta', 'Arquivo de plugin alterado', 'plugins/' . $slug . '/' . $rel); }
+        if (!suds_planner_seg_hash_ok($f, (array) $h)) { suds_planner_seg_achado($e, 'plugin_modificado', 'alta', 'Arquivo de plugin alterado', 'plugins/' . $slug . '/' . $rel, $f); }
     }
     foreach (suds_planner_seg_arquivos($dir, SUDS_PLANNER_SEG_PHP, 8000) as $f) {
         $rel = suds_planner_seg_rel($f, $dir);
         if (isset($somas[$rel])) { continue; }
         $m = suds_planner_seg_assinatura($f);
         if ($m) {
-            suds_planner_seg_achado($e, 'codigo_suspeito', 'alta', 'Código de invasor (' . $m . ')', 'plugins/' . $slug . '/' . $rel);
+            suds_planner_seg_achado($e, 'codigo_suspeito', 'alta', 'Código de invasor (' . $m . ')', 'plugins/' . $slug . '/' . $rel, $f);
         } else {
-            suds_planner_seg_achado($e, 'plugin_arquivo_extra', 'media', 'Arquivo PHP a mais num plugin (não está na versão oficial)', 'plugins/' . $slug . '/' . $rel);
+            suds_planner_seg_achado($e, 'plugin_arquivo_extra', 'media', 'Arquivo PHP a mais num plugin (não está na versão oficial)', 'plugins/' . $slug . '/' . $rel, $f);
         }
     }
 }
@@ -286,23 +321,23 @@ function suds_planner_seg_passo_extras(array &$e, $ate) {
     }
     foreach (suds_planner_seg_arquivos(WPMU_PLUGIN_DIR, SUDS_PLANNER_SEG_PHP, 3000) as $f) {
         $m = suds_planner_seg_assinatura($f);
-        if ($m) { suds_planner_seg_achado($e, 'codigo_suspeito', 'alta', 'Código de invasor (' . $m . ')', 'mu-plugins/' . suds_planner_seg_rel($f, WPMU_PLUGIN_DIR)); }
+        if ($m) { suds_planner_seg_achado($e, 'codigo_suspeito', 'alta', 'Código de invasor (' . $m . ')', 'mu-plugins/' . suds_planner_seg_rel($f, WPMU_PLUGIN_DIR), $f); }
     }
     $dropins = get_dropins();
     foreach ($dropins as $arq => $d) {
         $m = suds_planner_seg_assinatura(WP_CONTENT_DIR . '/' . $arq);
         suds_planner_seg_achado($e, $m ? 'codigo_suspeito' : 'dropin', $m ? 'alta' : 'info',
-            $m ? 'Código de invasor (' . $m . ')' : 'Arquivo especial do WordPress (drop-in)', 'wp-content/' . $arq);
+            $m ? 'Código de invasor (' . $m . ')' : 'Arquivo especial do WordPress (drop-in)', 'wp-content/' . $arq, WP_CONTENT_DIR . '/' . $arq);
     }
     foreach ((array) glob(WP_CONTENT_DIR . '/*') as $f) {
         $n = basename((string) $f);
         if (!is_file($f) || !preg_match(SUDS_PLANNER_SEG_PHP, $n) || $n === 'index.php' || isset($dropins[$n])) { continue; }
         $m = suds_planner_seg_assinatura($f);
-        suds_planner_seg_achado($e, $m ? 'codigo_suspeito' : 'raiz_desconhecido', 'alta', $m ? 'Código de invasor (' . $m . ')' : 'Arquivo PHP solto em wp-content', 'wp-content/' . $n);
+        suds_planner_seg_achado($e, $m ? 'codigo_suspeito' : 'raiz_desconhecido', 'alta', $m ? 'Código de invasor (' . $m . ')' : 'Arquivo PHP solto em wp-content', 'wp-content/' . $n, $f);
     }
     foreach ([ABSPATH . 'wp-config.php', dirname(ABSPATH) . '/wp-config.php'] as $f) {
         $m = suds_planner_seg_assinatura($f);
-        if ($m) { suds_planner_seg_achado($e, 'codigo_suspeito', 'alta', 'Código de invasor no wp-config.php (' . $m . ')', 'wp-config.php'); }
+        if ($m) { suds_planner_seg_achado($e, 'codigo_suspeito', 'alta', 'Código de invasor no wp-config.php (' . $m . ')', 'wp-config.php', $f); }
     }
     return true;
 }
@@ -320,9 +355,9 @@ function suds_planner_seg_passo_temas(array &$e, $ate) {
             $rel = 'themes/' . $slug . '/' . suds_planner_seg_rel($f, $dir);
             $m = suds_planner_seg_assinatura($f);
             if ($m) {
-                suds_planner_seg_achado($e, 'codigo_suspeito', 'alta', 'Código de invasor (' . $m . ')', $rel);
+                suds_planner_seg_achado($e, 'codigo_suspeito', 'alta', 'Código de invasor (' . $m . ')', $rel, $f);
             } elseif ($mesmo && (int) filemtime($f) > $quando) {
-                suds_planner_seg_achado($e, 'tema_alterado', 'media', 'Arquivo do tema alterado sem atualização do tema', $rel);
+                suds_planner_seg_achado($e, 'tema_alterado', 'media', 'Arquivo do tema alterado sem atualização do tema', $rel, $f);
             }
         }
     }
@@ -339,16 +374,20 @@ function suds_planner_seg_passo_uploads(array &$e, $ate) {
         $n = basename($f);
         if ($n === '.htaccess' || $n === '.user.ini') {
             if ($rel === '.htaccess') { continue; }     // o do SUDS (bloqueio de PHP)
-            if (preg_match('/AddHandler|SetHandler|AddType[^\n]*php|php_value|php_flag|auto_prepend_file|auto_append_file/i', suds_planner_seg_le($f, 65536))) {
-                suds_planner_seg_achado($e, 'htaccess_suspeito', 'alta', 'Configuração que faz a pasta de uploads rodar código', 'uploads/' . $rel);
+            // só o que LIGA código; "php_flag engine off", "SetHandler none" e "RemoveHandler" (WPForms, Wordfence) desligam
+            $txt = preg_replace('/^\s*(php_(admin_)?flag\s+engine\s+off|SetHandler\s+(none|default-handler)|RemoveHandler\b|RemoveType\b).*$/mi', '', suds_planner_seg_le($f, 65536));
+            if (preg_match('/AddHandler|SetHandler|AddType[^\n]*php|php_value|php_(admin_)?flag|auto_prepend_file|auto_append_file/i', (string) $txt)) {
+                suds_planner_seg_achado($e, 'htaccess_suspeito', 'alta', 'Configuração que faz a pasta de uploads rodar código', 'uploads/' . $rel, $f);
             }
             continue;
         }
         $s = suds_planner_seg_le($f, 2048);
-        // "Silence is golden": index.php só com comentário, que alguns plugins põem nas pastas deles
-        if (filesize($f) < 300 && preg_match('#^\s*<\?php\s*(//[^\n]*\s*|/\*.*?\*/\s*|\#[^\n]*\s*)*(\?>)?\s*$#s', $s)) { continue; }
+        // "Silence is golden": index.php vazio ou só com comentário, que alguns plugins (WPForms...) põem nas pastas deles
+        if (filesize($f) < 300 && (trim($s) === '' || preg_match('#^\s*<\?php\s*(//[^\n]*\s*|/\*.*?\*/\s*|\#[^\n]*\s*)*(\?>)?\s*$#s', $s))) { continue; }
+        // regras do firewall do AIOS (ele as guarda como PHP em uploads/aios/), com o AIOS instalado
+        if (strpos($rel, 'aios/') === 0 && is_dir(WP_PLUGIN_DIR . '/all-in-one-wp-security-and-firewall')) { continue; }
         $m = preg_match(SUDS_PLANNER_SEG_PHP, $n) ? suds_planner_seg_assinatura($f) : '';
-        suds_planner_seg_achado($e, 'uploads_php', 'alta', $m ? 'Código de invasor na pasta de uploads (' . $m . ')' : 'Arquivo de código na pasta de uploads', 'uploads/' . $rel);
+        suds_planner_seg_achado($e, 'uploads_php', 'alta', $m ? 'Código de invasor na pasta de uploads (' . $m . ')' : 'Arquivo de código na pasta de uploads', 'uploads/' . $rel, $f);
     }
     return true;
 }
@@ -357,7 +396,7 @@ function suds_planner_seg_passo_raiz(array &$e, $ate) {
     $core = (array) ($e['raiz_core'] ?? []);
     $sabidos = ['wp-config.php', '.htaccess', '.user.ini', 'php.ini', 'robots.txt', 'favicon.ico', 'ads.txt', 'app-ads.txt', 'llms.txt',
                 'llms-full.txt', 'humans.txt', 'security.txt', 'sitemap.xml', 'manifest.json', 'site.webmanifest', 'browserconfig.xml',
-                'wordfence-waf.php', 'error_log', 'php_errorlog', '.DS_Store', 'BingSiteAuth.xml', '.maintenance', 'apple-touch-icon.png',
+                'wordfence-waf.php', 'aios-bootstrap.php', 'error_log', 'php_errorlog', '.DS_Store', 'BingSiteAuth.xml', '.maintenance', 'apple-touch-icon.png',
                 'apple-app-site-association', 'web.config', 'index.html.bak'];
     $pastas = ['wp-admin', 'wp-includes', 'wp-content', '.well-known', 'cgi-bin'];
     foreach ((array) scandir(ABSPATH) as $n) {
@@ -376,11 +415,11 @@ function suds_planner_seg_passo_raiz(array &$e, $ate) {
         if (preg_match('/^(yandex_[0-9a-f]+\.html|pinterest-[0-9a-f]+\.html|[0-9a-z]{20,40}\.txt)$/i', $n)) { continue; }
         if (preg_match(SUDS_PLANNER_SEG_PHP, $n)) {
             $m = suds_planner_seg_assinatura($f);
-            suds_planner_seg_achado($e, $m ? 'codigo_suspeito' : 'raiz_desconhecido', 'alta', $m ? 'Código de invasor (' . $m . ')' : 'Arquivo PHP que não é do WordPress na raiz', $n);
+            suds_planner_seg_achado($e, $m ? 'codigo_suspeito' : 'raiz_desconhecido', 'alta', $m ? 'Código de invasor (' . $m . ')' : 'Arquivo PHP que não é do WordPress na raiz', $n, $f);
         } elseif (preg_match('/\.(html?|shtml)$/i', $n)) {
-            suds_planner_seg_achado($e, 'raiz_desconhecido', 'media', 'Página HTML solta na raiz (o SEO hack costuma criar páginas assim)', $n);
+            suds_planner_seg_achado($e, 'raiz_desconhecido', 'media', 'Página HTML solta na raiz (o SEO hack costuma criar páginas assim)', $n, $f);
         } elseif (preg_match('/\.(sql|zip|tar|gz|tgz|rar|7z|bak|old|wpress)$/i', $n)) {
-            suds_planner_seg_achado($e, 'raiz_desconhecido', 'media', 'Backup ou cópia na raiz: qualquer um baixa', $n);
+            suds_planner_seg_achado($e, 'raiz_desconhecido', 'media', 'Backup ou cópia na raiz: qualquer um baixa', $n, $f);
         }
     }
     return true;
@@ -418,12 +457,12 @@ function suds_planner_seg_passo_config(array &$e, $ate) {
         if (preg_match_all('/auto_(prepend|append)_file\s*[= ]\s*["\']?([^"\'\s]+)/i', $txt, $mm, PREG_SET_ORDER)) {
             foreach ($mm as $m) {
                 if (stripos($m[2], 'wordfence-waf.php') !== false || strtolower($m[2]) === 'none') { continue; }
-                suds_planner_seg_achado($e, 'prepend', 'alta', 'Código carregado antes de toda página (auto_' . strtolower($m[1]) . '_file)', $n . ': ' . $m[2]);
+                suds_planner_seg_achado($e, 'prepend', 'alta', 'Código carregado antes de toda página (auto_' . strtolower($m[1]) . '_file)', $n . ': ' . $m[2], ABSPATH . $n);
             }
         }
         if (substr($n, -9) === '.htaccess') {
             foreach (suds_planner_seg_htaccess_suspeito($txt, $host) as $regra) {
-                suds_planner_seg_achado($e, 'htaccess_suspeito', 'alta', 'Regra que manda só os robôs de busca para outro lugar', $n . ': ' . $regra);
+                suds_planner_seg_achado($e, 'htaccess_suspeito', 'alta', 'Regra que manda só os robôs de busca para outro lugar', $n . ': ' . $regra, ABSPATH . $n);
             }
         }
     }
@@ -528,7 +567,7 @@ function suds_planner_seg_passo_atualizacoes(array &$e, $ate) {
 add_action('admin_post_suds_planner_seg_conferir', function () {
     if (!current_user_can('manage_options')) { wp_die(esc_html('Sem permissão.'), '', ['response' => 403]); }
     check_admin_referer('suds_planner_seg_conferir');
-    suds_planner_seg_conferir(25, true);
+    suds_planner_seg_conferir_agora();
     wp_safe_redirect(admin_url('options-general.php?page=suds-planner#suds-seg-conferencia'));
     exit;
 });
@@ -551,7 +590,7 @@ function suds_planner_seg_relatorio_html() {
       <table class="widefat striped" style="max-width:1100px"><thead><tr><th style="width:110px">Gravidade</th><th>O que é</th><th>Onde</th><th style="width:110px">Desde</th></tr></thead><tbody>
       <?php foreach ($r['achados'] as $a) : ?>
         <tr><td><?php echo esc_html($nomes[$a['gravidade']] ?? $a['gravidade']); ?></td><td><?php echo esc_html($a['titulo']); ?></td>
-          <td><code><?php echo esc_html($a['detalhe']); ?></code></td><td><?php echo esc_html($a['desde'] ? wp_date('d/m/Y', (int) strtotime($a['desde'])) : ''); ?></td></tr>
+          <td><code><?php echo esc_html($a['detalhe']); ?></code><?php if (!empty($a['arquivo'])) { echo '<br><small>' . esc_html(sprintf('%s · alterado em %s', size_format((int) $a['tamanho']), wp_date('d/m/Y H:i', (int) strtotime($a['modificado'])))) . '</small>'; } ?></td><td><?php echo esc_html($a['desde'] ? wp_date('d/m/Y', (int) strtotime($a['desde'])) : ''); ?></td></tr>
       <?php endforeach; ?>
       </tbody></table>
     <?php endif; ?>

@@ -428,8 +428,13 @@ add_action('rest_api_init', function () {
         'callback' => 'suds_planner_seg_estado']);
     register_rest_route('suds/v1', '/seguranca/conferir', ['methods' => 'POST', 'permission_callback' => 'suds_planner_seg_pode',
         'callback' => function () {
-            suds_planner_seg_conferir(25, true);
+            suds_planner_seg_conferir_agora();
             return suds_planner_seg_estado();
+        }]);
+    register_rest_route('suds/v1', '/seguranca/arquivo', ['methods' => 'GET', 'permission_callback' => 'suds_planner_seg_pode',
+        'callback' => function (WP_REST_Request $req) {
+            $r = suds_planner_seg_arquivo((string) $req->get_param('caminho'));
+            return $r ?: new WP_Error('suds_arquivo', 'só arquivo apontado pela última conferência', ['status' => 404]);
         }]);
     register_rest_route('suds/v1', '/seguranca/config', ['methods' => 'POST', 'permission_callback' => 'suds_planner_seg_pode',
         'callback' => function (WP_REST_Request $req) {

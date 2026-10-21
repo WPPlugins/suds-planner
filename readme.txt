@@ -4,7 +4,7 @@ Tags: seo, schema, security, webp, sitemap
 Requires at least: 5.7
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.9
+Stable tag: 1.9.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -58,6 +58,10 @@ Only to whoever has the link with the article's secret code, and only for that a
 No. Scheduled publishing is done by SUDS Planner through the WordPress REST API, using the application password of the user configured there.
 
 == Changelog ==
+
+= 1.9.1 =
+* Security check: no false alarms for empty index.php files that plugins put in their uploads folders, for .htaccess files that turn PHP off (WPForms), for the firewall files of All-In-One Security, and for large libraries such as phpseclib.
+* "Check now" continues a check that is halfway instead of starting over, so sites where WP-Cron does not run can finish it; 20 seconds per call.
 
 = 1.9 =
 * Security: comments turned off by default (existing ones kept), failed logins limited per IP, XML-RPC off, user list hidden from visitors, dashboard file editor off, PHP blocked in uploads, basic security headers. The entry protections stay off while another security plugin is active.
