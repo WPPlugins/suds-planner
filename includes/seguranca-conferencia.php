@@ -1053,7 +1053,8 @@ function suds_planner_seg_confere_post(array &$e, array &$c, $p, $host) {
 
 /**
  * Posts e opções em lotes de 25, com cursor por ID: os suspeitos pelo LIKE (até 300), os 200 mais recentes, a conta de
- * publicados em 3 dias e as opções com script ou display:none (até 300).
+ * publicados em 3 dias e as opções com script ou display:none (até 300). Os suspeitos que passam do limite (fora os 200
+ * recentes, que são lidos) e as opções que passam dele entram em "não examinado" com a conta (1.10.1)
  */
 function suds_planner_seg_passo_conteudo(array &$e, $ate) {
     global $wpdb;
@@ -1062,11 +1063,11 @@ function suds_planner_seg_passo_conteudo(array &$e, $ate) {
     $fora = "'revision','nav_menu_item','wp_global_styles','wp_template','wp_template_part','wp_navigation','attachment'";
     $c = &$e['cursor']['conteudo'];
     if (!is_array($c)) { $c = ['fase' => 'suspeitos', 'id' => 0, 'n' => 0, 'vistos' => [], 'ids' => null]; }
+    $likes = ['%display:none%', '%display: none%', '%visibility:hidden%', '%viagra%', '%cialis%', '%casino%', '%cassino%', '%<script%',
+              '%porn%', '%gacor%', '%togel%', '%payday%', '%replica%'];
+    $onde = implode(' OR ', array_fill(0, count($likes), 'post_content LIKE %s'));
     // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber, PluginCheck.Security.DirectDB.UnescapedDBParameter -- leitura de uma vez por dia; $fora é a lista fixa de tipos daqui e os valores vão como parâmetros
     if ($c['fase'] === 'suspeitos') {
-        $likes = ['%display:none%', '%display: none%', '%visibility:hidden%', '%viagra%', '%cialis%', '%casino%', '%cassino%', '%<script%',
-                  '%porn%', '%gacor%', '%togel%', '%payday%', '%replica%'];
-        $onde = implode(' OR ', array_fill(0, count($likes), 'post_content LIKE %s'));
         while ($c['n'] < 300) {
             $lote = (array) $wpdb->get_results($wpdb->prepare("SELECT ID, post_title, post_type, post_content FROM {$wpdb->posts} WHERE post_status = 'publish' AND post_type NOT IN ($fora) AND ID > %d AND ($onde) ORDER BY ID LIMIT 25", array_merge([(int) $c['id']], $likes)));
             foreach ($lote as $p) {
@@ -1078,12 +1079,22 @@ function suds_planner_seg_passo_conteudo(array &$e, $ate) {
             }
             if (count($lote) < 25) { break; }
         }
+        if ($c['n'] >= 300) { $c['corte'] = (int) $c['id']; }      // bateu no limite: o resto se conta com os recentes
         $c['fase'] = 'recentes';
         if (suds_planner_seg_sem_tempo($ate)) { return false; }
     }
     if ($c['fase'] === 'recentes') {
         if (!is_array($c['ids'])) {
             $ids = array_map('intval', (array) $wpdb->get_col("SELECT ID FROM {$wpdb->posts} WHERE post_status = 'publish' AND post_type NOT IN ($fora) ORDER BY post_date_gmt DESC LIMIT 200"));
+            if (isset($c['corte'])) {
+                $recentes = $ids ?: [0];
+                $ph = implode(',', array_fill(0, count($recentes), '%d'));
+                $sobra = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_status = 'publish' AND post_type NOT IN ($fora) AND ID > %d AND ($onde) AND ID NOT IN ($ph)",
+                    array_merge([(int) $c['corte']], $likes, $recentes)));
+                if ($sobra > 0) {
+                    suds_planner_seg_nao_examinado($e, 'Posts com sinais suspeitos além do limite de 300', $sobra === 1 ? '1 não lido' : sprintf('%d não lidos', $sobra));
+                }
+            }
             $c['ids'] = array_values(array_diff($ids, array_keys($c['vistos'])));
             if (suds_planner_seg_sem_tempo($ate)) { return false; }
         }
@@ -1127,6 +1138,13 @@ function suds_planner_seg_passo_conteudo(array &$e, $ate) {
             if (suds_planner_seg_sem_tempo($ate)) { return false; }
         }
         if (count($lote) < 25) { break; }
+    }
+    if ($c['n'] >= 300) {
+        $sobra = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->options} WHERE option_id > %d AND (option_value LIKE %s OR option_value LIKE %s OR option_value LIKE %s) AND option_name NOT LIKE %s",
+            (int) $c['id'], '%<script%', '%display:none%', '%display: none%', '%transient%'));
+        if ($sobra > 0) {
+            suds_planner_seg_nao_examinado($e, 'Opções com script ou display:none além do limite de 300', $sobra === 1 ? '1 não lida' : sprintf('%d não lidas', $sobra));
+        }
     }
     // phpcs:enable
     return true;
