@@ -13,28 +13,106 @@
   var info = document.getElementById("suds-info"), bA = document.getElementById("suds-aprovar"), bR = document.getElementById("suds-ajustes");
   if (!info || !bA || !bR) { return; }
   var st = null;
+  // onde o trecho comentado é procurado: o texto do artigo, na ordem (o mais justo primeiro). O mesmo trecho no menu,
+  // no cabeçalho ou no rodapé nunca é marcado no lugar dele. Sem nenhum desses na página: main e body, sem cabeçalho
+  // e rodapé do site.
+  var CONTEUDO = [".elementor-widget-theme-post-content", ".entry-content", ".post-content", "[data-elementor-type=single-post]",
+    "[data-elementor-type=single]", ".elementor-location-single", "article"];
+  var FORA = "#suds-bar,#suds-box,#suds-pop,script,style,noscript,template,textarea,select,svg,math,nav";
+  var MOLDURA = "header,footer,[data-elementor-type=header],[data-elementor-type=footer],.elementor-location-header,.elementor-location-footer,#masthead,#colophon,.site-header,.site-footer";
+  var BRANCO = /[\s\u00ad\u200b-\u200d\u2060\ufeff]/;
+  var BLOCO = "p,li,h1,h2,h3,h4,h5,h6,blockquote,td,th,dd,dt,figcaption,pre";
+  function raizes() {
+    var els = [];
+    CONTEUDO.forEach(function (sel) { var el = document.querySelector(sel); if (el && els.indexOf(el) < 0) { els.push(el); } });
+    if (els.length) { return els.map(function (el) { return { el: el, fora: FORA }; }); }
+    var main = document.querySelector("main,[role=main]");
+    return (main ? [{ el: main, fora: FORA + "," + MOLDURA }] : []).concat([{ el: document.body, fora: FORA + "," + MOLDURA }]);
+  }
+  // o texto sem espaços e sem diferença de maiúsculas, com o nó e a posição de cada caractere: o trecho é achado
+  // mesmo atravessando negrito, itálico, link e parágrafos (a seleção do navegador junta tudo isso com espaços e quebras)
+  function semBranco(t) {
+    var out = [];
+    for (var i = 0; i < t.length; i++) { var c = t.charAt(i); if (!BRANCO.test(c)) { var l = c.toLowerCase(); out.push(l.length === 1 ? l : c); } }
+    return out.join("");
+  }
+  function indice(r) {
+    var txt = [], pos = [], w = document.createTreeWalker(r.el, NodeFilter.SHOW_TEXT), n;
+    while ((n = w.nextNode())) {
+      if (!n.parentNode || n.parentNode.closest(r.fora)) { continue; }
+      var v = n.nodeValue;
+      for (var i = 0; i < v.length; i++) {
+        var c = v.charAt(i);
+        if (BRANCO.test(c)) { continue; }
+        var l = c.toLowerCase(); txt.push(l.length === 1 ? l : c); pos.push([n, i]);
+      }
+    }
+    return { txt: txt.join(""), pos: pos };
+  }
+  // entre as ocorrências, a que está no parágrafo de onde o trecho foi comentado (contexto) e visível
+  function escolhe(ix, achados, ctx) {
+    var melhor = achados[0], nota = -1;
+    achados.forEach(function (k) {
+      var p = ix.pos[k][0].parentNode, b = p.closest(BLOCO) || p;
+      var v = (ctx && semBranco(b.textContent || "").indexOf(ctx) >= 0 ? 2 : 0) + (p.getClientRects().length ? 1 : 0);
+      if (v > nota) { nota = v; melhor = k; }
+    });
+    return melhor;
+  }
+  // marca do caractere ini ao fim (exclusivo) do índice: um <mark> por nó de texto, dentro do elemento dele (o HTML da
+  // página continua válido; os nós só de espaço entre blocos ficam de fora)
+  function envolve(ix, ini, fim, it) {
+    var segs = [];
+    for (var k = ini; k < fim; k++) {
+      var p = ix.pos[k], g = segs[segs.length - 1];
+      if (g && g[0] === p[0]) { g[2] = p[1] + 1; } else { segs.push([p[0], p[1], p[1] + 1]); }
+    }
+    segs.forEach(function (g, i) {
+      var no = g[0], v = no.nodeValue;
+      // o espaço entre um nó e o próximo (negrito, link) entra na marca: o destaque fica contínuo
+      if (i < segs.length - 1) { while (g[2] < v.length && BRANCO.test(v.charAt(g[2]))) { g[2]++; } }
+      if (i > 0) { while (g[1] > 0 && BRANCO.test(v.charAt(g[1] - 1))) { g[1]--; } }
+      if (g[2] < no.nodeValue.length) { no.splitText(g[2]); }
+      if (g[1] > 0) { no = no.splitText(g[1]); }
+      var mk = document.createElement("mark"); mk.className = "suds-mark"; mk.title = (it.autor || "") + ": " + (it.texto || "");
+      no.parentNode.insertBefore(mk, no); mk.appendChild(no);
+    });
+  }
+  // marca os trechos comentados; devolve os que não estão mais no texto (âncora não encontrada: nada é marcado no lugar)
   function marcar(items) {
-    document.querySelectorAll("mark.suds-mark").forEach(function (m) { m.replaceWith(document.createTextNode(m.textContent)); });
-    var root = document.querySelector(".elementor, article, main, body");
+    document.querySelectorAll("mark.suds-mark").forEach(function (m) {
+      var p = m.parentNode; if (!p) { return; }
+      while (m.firstChild) { p.insertBefore(m.firstChild, m); }
+      p.removeChild(m); p.normalize();
+    });
+    var rs = raizes(), falta = [];
     (items || []).forEach(function (it) {
       if (!it.trecho || it.trecho.length < 3) { return; }
-      var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), n;
-      while ((n = walker.nextNode())) {
-        var i = n.nodeValue.indexOf(it.trecho);
-        if (i < 0 || n.parentNode.closest("#suds-bar,#suds-box,script,style")) { continue; }
-        var r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + it.trecho.length);
-        var mk = document.createElement("mark"); mk.className = "suds-mark"; mk.title = (it.autor || "") + ": " + it.texto;
-        try { r.surroundContents(mk); } catch (e) {}
-        break;
+      var ag = semBranco(it.trecho), ctx = semBranco(it.contexto || "").slice(0, 300);
+      if (!ag) { return; }
+      for (var j = 0; j < rs.length; j++) {
+        var ix = indice(rs[j]), achados = [], i = ix.txt.indexOf(ag);
+        while (i >= 0 && achados.length < 50) { achados.push(i); i = ix.txt.indexOf(ag, i + 1); }
+        if (!achados.length) { continue; }
+        var ini = escolhe(ix, achados, ctx);
+        envolve(ix, ini, ini + ag.length, it);
+        return;
       }
+      falta.push(it.trecho);
     });
+    return falta;
   }
   function render() {
     if (!st) { return; }
     var estado = st.draft ? "em edição pela agência" : st.state === "aprovado" ? "aprovado" : st.state === "ajustes" ? "ajustes pedidos" : st.can_decide ? "aguardando a sua aprovação" : "em revisão";
     info.textContent = st.user + " · " + estado + (st.draft ? "" : " · " + (st.comments || []).length + " comentário(s)");
+    info.title = "";
     bA.disabled = bR.disabled = !st.can_decide;
-    marcar(st.comments);
+    var falta = marcar(st.comments);
+    if (falta.length) {
+      info.textContent += " · " + falta.length + " trecho(s) não encontrado(s) no texto";
+      info.title = "Âncora não encontrada (o texto mudou depois do comentário):\n" + falta.map(function (t) { return "«" + t + "»"; }).join("\n");
+    }
   }
   function load() {
     api("GET", "").then(function (j) { st = j; render(); }).catch(function (e) { info.textContent = "Planner: " + e.message; });

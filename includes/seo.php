@@ -24,7 +24,7 @@
  */
 if (!defined('ABSPATH')) { exit; }
 
-define('SUDS_PLANNER_SEO_DB', '1');
+define('SUDS_PLANNER_SEO_DB', '2');
 
 // ---------- quando o SEO do plugin roda ----------
 function suds_planner_seo_conflito() {
@@ -206,8 +206,16 @@ function suds_planner_seo_corta($t, $max = 160) {
     return rtrim($c !== '' ? $c : mb_substr($t, 0, $max), " ,.;:-\u{2013}\u{2014}");
 }
 
+// post com senha (1.9.2): no <head> e no schema só o que o WordPress mostra a quem não tem a senha (título, endereço,
+// imagem destacada, datas e autor); nada do texto, do resumo, das descrições SEO nem dos campos do post. Vale para todos,
+// com ou sem a senha digitada, para nenhum cache de página guardar a versão de quem digitou
+function suds_planner_seo_fechado($post) {
+    return $post instanceof WP_Post && isset($post->post_password) && (string) $post->post_password !== '';
+}
+
 // resumo automático (sem rodar os filtros do conteúdo: o Elementor já salva o texto da página no post_content)
 function suds_planner_seo_resumo_auto($post) {
+    if (suds_planner_seo_fechado($post)) { return ''; }
     $t = $post->post_excerpt !== '' ? $post->post_excerpt : strip_shortcodes($post->post_content);
     return suds_planner_seo_corta($t, 160);
 }
@@ -239,7 +247,7 @@ function suds_planner_seo_vars($texto, $post = null, $extra = []) {
         $kw = suds_planner_seo_valor($post, 'kw');
         $v = array_merge($v, [
             'title' => $titulo, 'post_title' => $titulo, 'excerpt' => $resumo, 'post_excerpt' => $resumo,
-            'excerpt_only' => suds_planner_seo_limpo($post->post_excerpt), 'category' => $cat, 'post_category' => $cat,
+            'excerpt_only' => suds_planner_seo_fechado($post) ? '' : suds_planner_seo_limpo($post->post_excerpt), 'category' => $cat, 'post_category' => $cat,
             'primary_category' => $cat, 'name' => $autor ? $autor->display_name : '', 'post_author' => $autor ? $autor->display_name : '',
             'date' => get_the_date('', $post), 'post_date' => get_the_date('', $post), 'modified' => get_the_modified_date('', $post),
             'parent_title' => $post->post_parent ? suds_planner_seo_titulo_post(get_post($post->post_parent)) : '',
@@ -256,7 +264,7 @@ function suds_planner_seo_vars($texto, $post = null, $extra = []) {
         if ($k === 'customfield' && isset($m[3])) { $cf = trim($m[3]); }
         if (strpos($m[1], '_cf_') === 0) { $cf = substr($m[1], 4); }
         if ($cf !== '') {
-            $x = $post instanceof WP_Post ? get_post_meta($post->ID, $cf, true) : '';
+            $x = $post instanceof WP_Post && !suds_planner_seo_fechado($post) ? get_post_meta($post->ID, $cf, true) : '';
             return is_scalar($x) ? (string) $x : '';
         }
         return isset($v[$k]) ? (string) $v[$k] : '';
@@ -346,33 +354,80 @@ function suds_planner_seo_termo($termo, $campo) {
     return suds_planner_seo_vars($modelo, null, $extra);
 }
 
-// noindex por padrão de um tipo de post ou de uma taxonomia, como o plugin antigo deixava
-function suds_planner_seo_pt_noindex($tipo) {
-    $pr = suds_planner_seo_rm('titles', 'pt_' . $tipo . '_robots');
-    if (suds_planner_seo_rm('titles', 'pt_' . $tipo . '_custom_robots') === 'on' && is_array($pr)) { return in_array('noindex', $pr, true); }
-    $spt = suds_planner_seo_sp('titles', 'seopress_titles_single_titles');
-    return is_array($spt) && !empty($spt[$tipo]['noindex']);
+// ---------- robots: as diretivas e os limites que o plugin antigo deixava (1.9.2: além de noindex e nofollow) ----------
+// Precedência: o "Não indexar"/"Indexar" do SUDS > o do post no Rank Math > o padrão do tipo (ou da taxonomia) no Rank
+// Math > o padrão do site no Rank Math. No SEOPress cada restrição do post, do tipo ou do site vale (como nele, somam).
+// Uma restrição herdada nunca vira permissão: sem limite salvo, os limites abertos de sempre (-1, large) só entram onde
+// não há nosnippet (trecho e vídeo) nem noimageindex (imagem).
+function suds_planner_seo_diretivas() {
+    return ['noindex', 'nofollow', 'nosnippet', 'noarchive', 'noimageindex'];
 }
-function suds_planner_seo_tax_noindex($tax) {
-    $tr = suds_planner_seo_rm('titles', 'tax_' . $tax . '_robots');
-    if (suds_planner_seo_rm('titles', 'tax_' . $tax . '_custom_robots') === 'on' && is_array($tr)) { return in_array('noindex', $tr, true); }
-    $spt = suds_planner_seo_sp('titles', 'seopress_titles_tax_titles');
-    return is_array($spt) && !empty($spt[$tax]['noindex']);
+// os limites do Rank Math (max-snippet, max-video-preview: número; max-image-preview: none | standard | large)
+function suds_planner_seo_rm_limites($v) {
+    $out = [];
+    if (!is_array($v)) { return $out; }
+    foreach (['max-snippet', 'max-video-preview'] as $k) {
+        if (isset($v[$k]) && is_numeric($v[$k])) { $out[$k] = (string) (int) $v[$k]; }
+    }
+    if (isset($v['max-image-preview']) && in_array($v['max-image-preview'], ['none', 'standard', 'large'], true)) { $out['max-image-preview'] = $v['max-image-preview']; }
+    return $out;
+}
+// o padrão do Rank Math para pt_<tipo> ou tax_<taxonomia>: o do grupo, se ele tem robots próprios; senão o do site
+// (robots_global). [diretivas, limites]; null sem nada salvo (ou sem herdar do Rank Math)
+function suds_planner_seo_rm_robots($grupo) {
+    $proprio = suds_planner_seo_rm('titles', $grupo . '_custom_robots') === 'on';
+    $l = suds_planner_seo_rm('titles', $proprio ? $grupo . '_robots' : 'robots_global');
+    $a = suds_planner_seo_rm('titles', $proprio ? $grupo . '_advanced_robots' : 'advanced_robots_global');
+    if (!is_array($l) && !is_array($a)) { return null; }
+    return [is_array($l) ? array_values(array_filter($l, 'is_string')) : [], suds_planner_seo_rm_limites($a)];
+}
+// as restrições do SEOPress de um tipo de post (single_titles) ou de uma taxonomia (tax_titles), com as do site
+function suds_planner_seo_sp_robots($chave, $nome) {
+    $r = [];
+    $t = suds_planner_seo_sp('titles', $chave);
+    $t = is_array($t) && isset($t[$nome]) && is_array($t[$nome]) ? $t[$nome] : [];
+    foreach (suds_planner_seo_diretivas() as $k) {
+        $r[$k] = !empty($t[$k]) || (string) suds_planner_seo_sp('titles', 'seopress_titles_' . $k) === '1';
+    }
+    return $r;
 }
 
-// noindex e nofollow do post: o do SUDS (1 = não indexar, 0 = indexar), o do Rank Math, o do SEOPress, o padrão do tipo
-function suds_planner_seo_robots_post($post) {
-    $r = ['noindex' => false, 'nofollow' => false];
-    $rm = suds_planner_seo_meta($post->ID, 'rank_math_robots');
+// noindex por padrão de um tipo de post ou de uma taxonomia, como o plugin antigo deixava
+function suds_planner_seo_pt_noindex($tipo) {
+    $p = suds_planner_seo_rm_robots('pt_' . $tipo);
+    return ($p && in_array('noindex', $p[0], true)) || suds_planner_seo_sp_robots('seopress_titles_single_titles', $tipo)['noindex'];
+}
+function suds_planner_seo_tax_noindex($tax) {
+    $p = suds_planner_seo_rm_robots('tax_' . $tax);
+    return ($p && in_array('noindex', $p[0], true)) || suds_planner_seo_sp_robots('seopress_titles_tax_titles', $tax)['noindex'];
+}
+
+// os robots de um post ou de um termo: noindex, nofollow, nosnippet, noarchive, noimageindex e os limites
+function suds_planner_seo_robots_de($id, $termo, $grupo, $sp_chave, $sp_nome) {
+    $r = array_fill_keys(suds_planner_seo_diretivas(), false);
+    $lim = [];
+    $rm = suds_planner_seo_meta($id, 'rank_math_robots', $termo);
+    $padrao = suds_planner_seo_rm_robots($grupo);
     if (is_array($rm) && $rm) {
-        $r['noindex'] = in_array('noindex', $rm, true);
-        $r['nofollow'] = in_array('nofollow', $rm, true);
-    } elseif (suds_planner_seo_meta($post->ID, '_seopress_robots_index') === 'yes') {
-        $r['noindex'] = true;
-    } else {
-        $r['noindex'] = suds_planner_seo_pt_noindex($post->post_type);
+        foreach (array_keys($r) as $k) { $r[$k] = in_array($k, $rm, true); }
+        $lim = suds_planner_seo_rm_limites(suds_planner_seo_meta($id, 'rank_math_advanced_robots', $termo));
+        if (!$lim && $padrao) { $lim = $padrao[1]; }
+    } elseif ($padrao) {
+        foreach (array_keys($r) as $k) { $r[$k] = in_array($k, $padrao[0], true); }
+        $lim = $padrao[1];
     }
-    if (suds_planner_seo_meta($post->ID, '_seopress_robots_follow') === 'yes') { $r['nofollow'] = true; }
+    $sp = suds_planner_seo_sp_robots($sp_chave, $sp_nome);
+    $sp_meta = ['noindex' => 'index', 'nofollow' => 'follow', 'nosnippet' => 'snippet', 'noarchive' => 'archive', 'noimageindex' => 'imageindex'];
+    foreach ($sp_meta as $k => $m) {
+        if ($sp[$k] || suds_planner_seo_meta($id, '_seopress_robots_' . $m, $termo) === 'yes') { $r[$k] = true; }
+    }
+    $r['limites'] = $lim;
+    return $r;
+}
+
+// robots do post: o do SUDS (1 = não indexar, 0 = indexar) por cima do herdado
+function suds_planner_seo_robots_post($post) {
+    $r = suds_planner_seo_robots_de($post->ID, false, 'pt_' . $post->post_type, 'seopress_titles_single_titles', $post->post_type);
     $own = get_post_meta($post->ID, '_suds_seo_noindex', true);
     if ($own === '1') { $r['noindex'] = true; }
     if ($own === '0') { $r['noindex'] = false; }
@@ -399,7 +454,7 @@ function suds_planner_seo_titulo_atual() {
 function suds_planner_seo_desc_atual() {
     $o = get_queried_object();
     if (is_front_page() && is_home()) { return suds_planner_seo_home('desc'); }
-    if ((is_singular() || is_home()) && $o instanceof WP_Post) { return suds_planner_seo_valor($o, 'desc')['valor']; }
+    if ((is_singular() || is_home()) && $o instanceof WP_Post) { return suds_planner_seo_fechado($o) ? '' : suds_planner_seo_valor($o, 'desc')['valor']; }
     if ((is_category() || is_tag() || is_tax()) && $o instanceof WP_Term) { return suds_planner_seo_termo($o, 'desc'); }
     if (is_author() && $o instanceof WP_User) { return suds_planner_seo_corta(get_the_author_meta('description', $o->ID)); }
     return '';
@@ -467,6 +522,7 @@ add_filter('wp_robots', function ($r) {
     $o = get_queried_object();
     $ni = false;
     $nf = false;
+    $x = null;
     if (function_exists('suds_planner_showing_target') && suds_planner_showing_target()) {
         $ni = true;
         $nf = true;
@@ -481,23 +537,28 @@ add_filter('wp_robots', function ($r) {
         $ni = suds_planner_seo_rm('titles', 'author_custom_robots') === 'on' && is_array($ar) ? in_array('noindex', $ar, true) : true;
     } elseif ((is_category() || is_tag() || is_tax()) && $o instanceof WP_Term) {
         // o do termo (o "index" do Rank Math vale por cima do padrão da taxonomia), o padrão da taxonomia, termo vazio
+        $x = suds_planner_seo_robots_de($o->term_id, true, 'tax_' . $o->taxonomy, 'seopress_titles_tax_titles', $o->taxonomy);
         $tr = suds_planner_seo_meta($o->term_id, 'rank_math_robots', true);
-        if (is_array($tr) && in_array('index', $tr, true)) {
-            $ni = false;
-        } else {
-            $ni = (is_array($tr) && in_array('noindex', $tr, true)) || suds_planner_seo_meta($o->term_id, '_seopress_robots_index', true) === 'yes'
-                || suds_planner_seo_tax_noindex($o->taxonomy);
-        }
+        $ni = !(is_array($tr) && in_array('index', $tr, true)) && $x['noindex'];
         $ni = $ni || (int) $o->count === 0;
+        $nf = $x['nofollow'];
     }
     if ($ni) {
         $r['noindex'] = true;
         unset($r['max-image-preview'], $r['max-snippet'], $r['max-video-preview']);
-    } elseif (get_option('blog_public')) {
-        // deixa o Google e as IAs usarem trechos e imagens grandes (o padrão do Rank Math)
-        $r['max-snippet'] = '-1';
-        $r['max-video-preview'] = '-1';
-        $r['max-image-preview'] = 'large';
+    } else {
+        foreach (['nosnippet', 'noarchive', 'noimageindex'] as $k) {
+            if (!empty($x[$k])) { $r[$k] = true; }
+        }
+        unset($r['max-image-preview'], $r['max-snippet'], $r['max-video-preview']);
+        if (get_option('blog_public')) {
+            // o limite salvo; sem ele, trechos e imagens grandes para o Google e as IAs (o padrão do Rank Math), menos onde
+            // o dono restringiu (nosnippet: sem trecho nem vídeo; noimageindex: sem a imagem grande)
+            $aberto = [];
+            if (empty($x['nosnippet'])) { $aberto += ['max-snippet' => '-1', 'max-video-preview' => '-1']; }
+            if (empty($x['noimageindex'])) { $aberto['max-image-preview'] = 'large'; }
+            foreach ((($x['limites'] ?? []) + $aberto) as $k => $v) { $r[$k] = $v; }
+        }
     }
     if ($nf) { $r['nofollow'] = true; }
     return $r;
@@ -564,7 +625,7 @@ function suds_planner_seo_og($desc) {
     if (is_singular() && $o instanceof WP_Post) {
         $og_t = suds_planner_seo_um(suds_planner_seo_vars((string) suds_planner_seo_meta($o->ID, 'rank_math_facebook_title'), $o),
                                     suds_planner_seo_vars((string) suds_planner_seo_meta($o->ID, '_seopress_social_fb_title'), $o), $titulo);
-        $og_d = suds_planner_seo_um(suds_planner_seo_vars((string) suds_planner_seo_meta($o->ID, 'rank_math_facebook_description'), $o),
+        $og_d = suds_planner_seo_fechado($o) ? '' : suds_planner_seo_um(suds_planner_seo_vars((string) suds_planner_seo_meta($o->ID, 'rank_math_facebook_description'), $o),
                                     suds_planner_seo_vars((string) suds_planner_seo_meta($o->ID, '_seopress_social_fb_desc'), $o), $desc);
     }
     $artigo = is_singular('post');
@@ -1114,11 +1175,17 @@ function suds_planner_seo_schema($desc) {
     if (is_singular() && $o instanceof WP_Post) {
         $url = suds_planner_seo_um((string) wp_get_canonical_url($o), (string) get_permalink($o));
         $titulo = suds_planner_seo_titulo_post($o);
+        // a trilha só com dois itens ou mais (o Google pede dois; a página inicial fica sem trilha e sem a referência a ela)
+        $lista = [];
+        foreach (suds_planner_seo_migalhas() as $i => $m) {
+            $lista[] = ['@type' => 'ListItem', 'position' => $i + 1, 'name' => $m['nome'], 'item' => is_string($m['url']) ? $m['url'] : ''];
+        }
         $pag = [
             '@type' => 'WebPage', '@id' => $url . '#webpage', 'url' => $url, 'name' => suds_planner_seo_titulo_atual(),
             'isPartOf' => ['@id' => $site], 'datePublished' => get_post_time('c', false, $o),
-            'dateModified' => get_post_modified_time('c', false, $o), 'inLanguage' => $lang, 'breadcrumb' => ['@id' => $url . '#breadcrumb'],
+            'dateModified' => get_post_modified_time('c', false, $o), 'inLanguage' => $lang,
         ];
+        if (count($lista) >= 2) { $pag['breadcrumb'] = ['@id' => $url . '#breadcrumb']; }
         if ($desc !== '') { $pag['description'] = $desc; }
         if (is_front_page()) { $pag['about'] = ['@id' => $org]; }
         $img = suds_planner_seo_imagem();
@@ -1132,14 +1199,11 @@ function suds_planner_seo_schema($desc) {
         $il = $lt !== '' ? suds_planner_seo_lista($lt, $url) : null;
         if ($il) { $pag['mainEntity'] = ['@id' => $il['@id']]; }
         $g[] = $pag;
-        $lista = [];
-        foreach (suds_planner_seo_migalhas() as $i => $m) {
-            $lista[] = ['@type' => 'ListItem', 'position' => $i + 1, 'name' => $m['nome'], 'item' => is_string($m['url']) ? $m['url'] : ''];
-        }
-        $g[] = ['@type' => 'BreadcrumbList', '@id' => $url . '#breadcrumb', 'itemListElement' => $lista];
+        if (isset($pag['breadcrumb'])) { $g[] = ['@type' => 'BreadcrumbList', '@id' => $url . '#breadcrumb', 'itemListElement' => $lista]; }
         if ($il) { $g[] = $il; }
-        // o schema do tipo de post; a página inicial fica só como página, e o produto da loja é o do WooCommerce
-        $st = is_front_page() || !suds_planner_seo_item_ativo($o) ? 'nenhum' : suds_planner_seo_schema_do_tipo($o->post_type);
+        // o schema do tipo de post; a página inicial fica só como página, o produto da loja é o do WooCommerce e o post com
+        // senha não leva os campos dele
+        $st = is_front_page() || suds_planner_seo_fechado($o) || !suds_planner_seo_item_ativo($o) ? 'nenhum' : suds_planner_seo_schema_do_tipo($o->post_type);
         if ($st === 'Product' && $o->post_type === 'product' && class_exists('WooCommerce')) { $st = 'nenhum'; }
         // marcado como unidade na caixa do post (includes/unidades.php): o negócio local é o da unidade
         if ($st === 'LocalBusiness' && function_exists('suds_planner_unidade_propria') && (string) (suds_planner_unidade_propria($o)['ativo'] ?? '') === '1') { $st = 'nenhum'; }
@@ -1253,27 +1317,106 @@ function suds_planner_seo_noindex_ids() {
     set_transient('suds_planner_seo_noindex', $ids, 12 * HOUR_IN_SECONDS);
     return $ids;
 }
+// posts com "Indexar" explícito (o do SUDS ou o robots do post no Rank Math sem noindex) num tipo que é noindex por
+// padrão (1.9.2): entram no sitemap desse tipo, como saem no <head>. [tipo => [ids]]
+function suds_planner_seo_indexar_ids() {
+    $ids = get_transient('suds_planner_seo_indexar');
+    if (is_array($ids)) { return $ids; }
+    global $wpdb;
+    $sql = "SELECT p.ID, p.post_type FROM {$wpdb->posts} p INNER JOIN {$wpdb->postmeta} m ON m.post_id = p.ID WHERE p.post_status = 'publish' AND m.meta_key = %s AND ";
+    $linhas = (array) $wpdb->get_results($wpdb->prepare($sql . 'm.meta_value = %s', '_suds_seo_noindex', '0'), ARRAY_A); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- guardado no transient abaixo
+    if (suds_planner_seo_herda('rank_math')) {
+        $linhas = array_merge($linhas, (array) $wpdb->get_results($wpdb->prepare($sql . 'm.meta_value LIKE %s AND m.meta_value NOT LIKE %s', 'rank_math_robots', '%' . $wpdb->esc_like('"index"') . '%', '%' . $wpdb->esc_like('"noindex"') . '%'), ARRAY_A)); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- guardado no transient abaixo
+    }
+    $ids = [];
+    $noindex = [];
+    foreach ($linhas as $l) {
+        $t = (string) $l['post_type'];
+        if (!isset($noindex[$t])) { $noindex[$t] = suds_planner_seo_pt_noindex($t); }
+        if (!$noindex[$t] || in_array((int) $l['ID'], $ids[$t] ?? [], true)) { continue; }
+        $p = get_post((int) $l['ID']);       // só os poucos de tipos noindex: o robots de verdade do post decide
+        if ($p && !suds_planner_seo_robots_post($p)['noindex']) { $ids[$t][] = (int) $l['ID']; }
+    }
+    set_transient('suds_planner_seo_indexar', $ids, 12 * HOUR_IN_SECONDS);
+    return $ids;
+}
+
+// a chave para comparar dois endereços: host em minúsculas (sem o ponto final), porta, caminho decodificado sem as barras
+// das pontas e a consulta; http e https contam como o mesmo
+function suds_planner_seo_url_chave($u) {
+    $p = wp_parse_url((string) $u);
+    if (!is_array($p)) { return ''; }
+    return rtrim(strtolower((string) ($p['host'] ?? '')), '.') . (isset($p['port']) ? ':' . (int) $p['port'] : '') . '/'
+        . trim(rawurldecode((string) ($p['path'] ?? '')), '/') . (isset($p['query']) && $p['query'] !== '' ? '?' . $p['query'] : '');
+}
+
+// posts que mandam o Google para outro endereço (1.9.2), fora do sitemap: o canonical aponta para outra URL, ou o endereço
+// atual do post é a origem de um redirecionamento exato sem condição. Só se conferem os posts com canonical salvo e os
+// que têm o slug de uma origem, nunca todos
+function suds_planner_seo_desvia_ids() {
+    $ids = get_transient('suds_planner_seo_desvia');
+    if (is_array($ids)) { return $ids; }
+    global $wpdb;
+    $ids = [];
+    $com = $wpdb->get_col($wpdb->prepare("SELECT DISTINCT post_id FROM {$wpdb->postmeta} WHERE meta_key IN (%s, %s, %s) AND meta_value <> '' LIMIT 5000", '_suds_seo_canonical', 'rank_math_canonical_url', '_seopress_robots_canonical')); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- guardado no transient abaixo
+    foreach ($com as $id) {
+        $p = get_post((int) $id);
+        if (!$p || $p->post_status !== 'publish') { continue; }
+        $c = suds_planner_seo_canonical_post($p);
+        if ($c !== '' && suds_planner_seo_url_chave($c) !== suds_planner_seo_url_chave((string) get_permalink($p))) { $ids[] = (int) $id; }
+    }
+    $t = suds_planner_seo_redir_tabela();
+    $origens = $wpdb->get_col("SELECT origem FROM {$t} WHERE ativo = 1 AND comparacao = 'exact' AND quem = '' AND consulta = '' LIMIT 5000"); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin, guardado no transient abaixo
+    $origens = array_flip(array_filter(array_map('strval', (array) $origens), 'strlen'));
+    $nomes = [];
+    foreach (array_keys($origens) as $o) {
+        $b = basename($o);
+        $nomes[$b] = true;
+        $nomes[strtolower(rawurlencode($b))] = true;
+    }
+    foreach (array_chunk(array_keys($nomes), 300) as $parte) {
+        $ph = implode(', ', array_fill(0, count($parte), '%s'));
+        $achados = $wpdb->get_col($wpdb->prepare("SELECT ID FROM {$wpdb->posts} WHERE post_status = 'publish' AND post_name IN ({$ph})", $parte)); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, PluginCheck.Security.DirectDB.UnescapedDBParameter -- um %s por nome, guardado no transient abaixo
+        foreach ($achados as $id) {
+            if (isset($origens[suds_planner_seo_caminho_de(get_permalink((int) $id))])) { $ids[] = (int) $id; }
+        }
+    }
+    $ids = array_values(array_unique($ids));
+    set_transient('suds_planner_seo_desvia', $ids, 12 * HOUR_IN_SECONDS);
+    return $ids;
+}
+
+function suds_planner_seo_limpa_sitemap() {
+    delete_transient('suds_planner_seo_noindex');
+    delete_transient('suds_planner_seo_indexar');
+    delete_transient('suds_planner_seo_desvia');
+}
 function suds_planner_seo_limpa_noindex($mid, $pid, $chave) {
-    if (in_array($chave, ['_suds_seo_noindex', 'rank_math_robots', '_seopress_robots_index', '_seopress_redirections_enabled'], true)) { delete_transient('suds_planner_seo_noindex'); }
+    if (in_array($chave, ['_suds_seo_noindex', 'rank_math_robots', '_seopress_robots_index', '_seopress_redirections_enabled',
+                          '_suds_seo_canonical', 'rank_math_canonical_url', '_seopress_robots_canonical'], true)) { suds_planner_seo_limpa_sitemap(); }
 }
 foreach (['added_post_meta', 'updated_post_meta', 'deleted_post_meta'] as $suds_planner_h) {
     add_action($suds_planner_h, 'suds_planner_seo_limpa_noindex', 10, 3);
 }
 unset($suds_planner_h);
+add_action('save_post', function ($id, $p) {        // o endereço pode ter mudado (canonical para si mesmo, origem de redirecionamento)
+    if ($p instanceof WP_Post && $p->post_status === 'publish') { delete_transient('suds_planner_seo_desvia'); }
+}, 10, 2);
 
 add_filter('wp_sitemaps_add_provider', function ($provider, $nome) {
     return (suds_planner_seo_ligado() && $nome === 'users') ? false : $provider;
 }, 10, 2);
 // o que o plugin antigo punha no sitemap: tipo de post (Rank Math: todos, menos os desligados; SEOPress: só os marcados,
 // de fábrica post, page e product) e taxonomia (os dois: só as marcadas, de fábrica só a categoria); noindex por padrão,
-// fora. Sem os dados dele, como o WordPress faz
+// fora (1.9.2: menos os posts e termos marcados para indexar). Sem os dados dele, como o WordPress faz
 function suds_planner_seo_pt_no_sitemap($tipo) {
-    if (suds_planner_seo_pt_noindex($tipo) || suds_planner_seo_rm('sitemap', 'pt_' . $tipo . '_sitemap') === 'off') { return false; }
+    if (suds_planner_seo_rm('sitemap', 'pt_' . $tipo . '_sitemap') === 'off') { return false; }
+    if (suds_planner_seo_pt_noindex($tipo) && empty(suds_planner_seo_indexar_ids()[$tipo])) { return false; }
     $sp = suds_planner_seo_sp('xml_sitemap', 'seopress_xml_sitemap_post_types_list');
     return !is_array($sp) || !empty($sp[$tipo]['include']);
 }
 function suds_planner_seo_tax_no_sitemap($tax) {
-    if (suds_planner_seo_tax_noindex($tax)) { return false; }
+    if (suds_planner_seo_tax_noindex($tax) && empty(suds_planner_seo_termos_indexar()[$tax])) { return false; }
     if (suds_planner_seo_herda('rank_math') && is_array(get_option('rank-math-options-sitemap'))) {
         $v = suds_planner_seo_rm('sitemap', 'tax_' . $tax . '_sitemap');
         if ($v === null ? $tax !== 'category' : $v !== 'on') { return false; }
@@ -1295,14 +1438,33 @@ function suds_planner_seo_termos_fora() {
         $ids = $wpdb->get_col($wpdb->prepare("SELECT term_id FROM {$wpdb->termmeta} WHERE meta_key = %s AND meta_value LIKE %s", 'rank_math_robots', '%' . $wpdb->esc_like('"noindex"') . '%')); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- guardado no transient abaixo
     }
     if (suds_planner_seo_herda('seopress')) {
-        $ids = array_merge($ids, $wpdb->get_col($wpdb->prepare("SELECT term_id FROM {$wpdb->termmeta} WHERE meta_key = %s AND meta_value = %s", '_seopress_robots_index', 'yes'))); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- guardado no transient abaixo
+        // noindex ou redirecionado para outro endereço (1.9.2)
+        $ids = array_merge($ids, $wpdb->get_col($wpdb->prepare("SELECT term_id FROM {$wpdb->termmeta} WHERE (meta_key = %s OR meta_key = %s) AND meta_value = %s", '_seopress_robots_index', '_seopress_redirections_enabled', 'yes'))); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- guardado no transient abaixo
     }
     $ids = array_values(array_unique(array_merge(array_map('intval', $ids), suds_planner_seo_rm_excluidos('exclude_terms'))));
     set_transient('suds_planner_seo_termos_fora', $ids, 12 * HOUR_IN_SECONDS);
     return $ids;
 }
+// termos com "index" no Rank Math numa taxonomia noindex por padrão (1.9.2): entram no sitemap dela. [taxonomia => [ids]]
+function suds_planner_seo_termos_indexar() {
+    $ids = get_transient('suds_planner_seo_termos_indexar');
+    if (is_array($ids)) { return $ids; }
+    global $wpdb;
+    $ids = [];
+    if (suds_planner_seo_herda('rank_math')) {
+        $linhas = $wpdb->get_results($wpdb->prepare("SELECT tt.term_id, tt.taxonomy FROM {$wpdb->termmeta} tm INNER JOIN {$wpdb->term_taxonomy} tt ON tt.term_id = tm.term_id WHERE tm.meta_key = %s AND tm.meta_value LIKE %s AND tm.meta_value NOT LIKE %s", 'rank_math_robots', '%' . $wpdb->esc_like('"index"') . '%', '%' . $wpdb->esc_like('"noindex"') . '%'), ARRAY_A); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- guardado no transient abaixo
+        foreach ((array) $linhas as $l) {
+            if (suds_planner_seo_tax_noindex((string) $l['taxonomy'])) { $ids[(string) $l['taxonomy']][] = (int) $l['term_id']; }
+        }
+    }
+    set_transient('suds_planner_seo_termos_indexar', $ids, 12 * HOUR_IN_SECONDS);
+    return $ids;
+}
 function suds_planner_seo_limpa_termos($mid, $tid, $chave) {
-    if (in_array($chave, ['rank_math_robots', '_seopress_robots_index'], true)) { delete_transient('suds_planner_seo_termos_fora'); }
+    if (in_array($chave, ['rank_math_robots', '_seopress_robots_index', '_seopress_redirections_enabled'], true)) {
+        delete_transient('suds_planner_seo_termos_fora');
+        delete_transient('suds_planner_seo_termos_indexar');
+    }
 }
 foreach (['added_term_meta', 'updated_term_meta', 'deleted_term_meta'] as $suds_planner_h) {
     add_action($suds_planner_h, 'suds_planner_seo_limpa_termos', 10, 3);
@@ -1325,18 +1487,22 @@ add_filter('wp_sitemaps_taxonomies', function ($tax) {
     }
     return $tax;
 });
-add_filter('wp_sitemaps_taxonomies_query_args', function ($args) {
+add_filter('wp_sitemaps_taxonomies_query_args', function ($args, $tax = '') {
     if (!suds_planner_seo_ligado()) { return $args; }
     $fora = suds_planner_seo_termos_fora();
     if ($fora) { $args['exclude'] = array_merge(isset($args['exclude']) ? (array) $args['exclude'] : [], $fora); }
+    // taxonomia noindex por padrão: só os termos marcados para indexar
+    if ($tax !== '' && suds_planner_seo_tax_noindex($tax)) { $args['include'] = suds_planner_seo_termos_indexar()[$tax] ?? [0]; }
     return $args;
-});
-add_filter('wp_sitemaps_posts_query_args', function ($args) {
+}, 10, 2);
+add_filter('wp_sitemaps_posts_query_args', function ($args, $tipo = '') {
     if (!suds_planner_seo_ligado()) { return $args; }
-    $fora = array_merge(suds_planner_seo_noindex_ids(), suds_planner_seo_rm_excluidos('exclude_posts'));
-    if ($fora) { $args['post__not_in'] = array_merge(isset($args['post__not_in']) ? (array) $args['post__not_in'] : [], $fora); } // phpcs:ignore WordPressVIPMinimum.Performance.WPQueryParams.PostNotIn_post__not_in -- lista curta (só os noindex)
+    $fora = array_merge(suds_planner_seo_noindex_ids(), suds_planner_seo_desvia_ids(), suds_planner_seo_rm_excluidos('exclude_posts'));
+    if ($fora) { $args['post__not_in'] = array_merge(isset($args['post__not_in']) ? (array) $args['post__not_in'] : [], $fora); } // phpcs:ignore WordPressVIPMinimum.Performance.WPQueryParams.PostNotIn_post__not_in -- lista curta (os noindex e os que apontam para outro endereço)
+    // tipo noindex por padrão: só os posts marcados para indexar
+    if ($tipo !== '' && suds_planner_seo_pt_noindex($tipo)) { $args['post__in'] = suds_planner_seo_indexar_ids()[$tipo] ?? [0]; }
     return $args;
-});
+}, 10, 2);
 add_filter('wp_sitemaps_posts_entry', function ($entry, $post) {
     if (suds_planner_seo_ligado()) { $entry['lastmod'] = get_post_modified_time(DATE_W3C, true, $post); }
     return $entry;
@@ -1371,7 +1537,8 @@ function suds_planner_seo_redir_tabela() {
     return $wpdb->prefix . 'suds_redirects';
 }
 add_action('plugins_loaded', function () {
-    if (get_option('suds_planner_seo_db') === SUDS_PLANNER_SEO_DB) { return; }
+    $antes = get_option('suds_planner_seo_db');
+    if ($antes === SUDS_PLANNER_SEO_DB) { return; }
     global $wpdb;
     require_once ABSPATH . 'wp-admin/includes/upgrade.php';
     $t = suds_planner_seo_redir_tabela();
@@ -1385,20 +1552,75 @@ add_action('plugins_loaded', function () {
   ref bigint(20) unsigned NOT NULL DEFAULT 0,
   acessos bigint(20) unsigned NOT NULL DEFAULT 0,
   ativo tinyint(1) NOT NULL DEFAULT 1,
+  quem varchar(12) NOT NULL DEFAULT '',
+  params varchar(12) NOT NULL DEFAULT '',
+  consulta varchar(255) NOT NULL DEFAULT '',
   criado datetime NOT NULL DEFAULT '1970-01-01 00:00:00',
   PRIMARY KEY  (id),
   KEY origem (origem(191)),
   KEY ativo (ativo,comparacao)
 ) " . $wpdb->get_charset_collate() . ';');
+    if ($antes === '1') { suds_planner_seo_redir_migra_2(); }
     update_option('suds_planner_seo_db', SUDS_PLANNER_SEO_DB);
+    suds_planner_seo_limpa_sitemap();
+    delete_transient('suds_planner_seo_redir_outros');
 });
+
+// 1.9.2: no site em subpasta (/blog) o 301 automático guardava o destino com a subpasta (/blog/novo) e a resolução
+// (endereço do site + destino) ia para /blog/blog/novo. Uma vez: a subpasta sai das regras automáticas (fonte slug, que
+// sempre a tinham) e das outras só quando o destino com a subpasta repetida não é um post e sem ela é (nada por adivinhação)
+function suds_planner_seo_redir_migra_2() {
+    $base = rtrim((string) wp_parse_url(home_url('/'), PHP_URL_PATH), '/');
+    if ($base === '') { return; }
+    global $wpdb;
+    $t = suds_planner_seo_redir_tabela();
+    $rows = $wpdb->get_results($wpdb->prepare("SELECT id, destino, fonte FROM {$t} WHERE destino LIKE %s", $wpdb->esc_like($base . '/') . '%'), ARRAY_A); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin, uma vez na atualizacao
+    foreach ((array) $rows as $r) {
+        $novo = substr((string) $r['destino'], strlen($base));
+        if ($r['fonte'] !== 'slug' && !(url_to_postid(home_url((string) $r['destino'])) === 0 && url_to_postid(home_url($novo)) > 0)) { continue; }
+        $wpdb->update($t, ['destino' => $novo], ['id' => (int) $r['id']]); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin
+    }
+}
+
+// destinos: endereço completo (ou //host/...) como está; o resto é relativo ao endereço do site (/novo num site em /blog
+// vai para /blog/novo), como desde a 1.4
+function suds_planner_seo_redir_url($dest) {
+    $dest = trim((string) $dest);
+    if (preg_match('#^https?://#i', $dest)) { return $dest; }
+    if (strpos($dest, '//') === 0) { return (string) wp_parse_url(home_url('/'), PHP_URL_SCHEME) . ':' . $dest; }
+    return home_url('/' . ltrim($dest, '/'));
+}
+// um endereço do site como destino relativo a ele: /novo/ num site em /blog (o 301 automático; antes saía /blog/novo/)
+function suds_planner_seo_relativo($url) {
+    $rel = wp_make_link_relative((string) $url);
+    $base = rtrim((string) wp_parse_url(home_url('/'), PHP_URL_PATH), '/');
+    if ($base !== '' && ($rel === $base || strpos($rel, $base . '/') === 0 || strpos($rel, $base . '?') === 0)) { $rel = substr($rel, strlen($base)); }
+    return '/' . ltrim($rel, '/');
+}
+// a consulta (?a=1&b=2) em ordem, para comparar
+function suds_planner_seo_consulta_chave($q) {
+    parse_str(ltrim((string) $q, '?'), $a);
+    ksort($a);
+    return http_build_query($a);
+}
+// a regra vale para este pedido? quem (logado | deslogado) e parâmetros (exato: a consulta do pedido igual à da regra)
+function suds_planner_seo_redir_vale($r, $consulta) {
+    $quem = (string) ($r['quem'] ?? '');
+    if (($quem === 'logado' && !is_user_logged_in()) || ($quem === 'deslogado' && is_user_logged_in())) { return false; }
+    return (string) ($r['params'] ?? '') !== 'exato' || suds_planner_seo_consulta_chave($consulta) === suds_planner_seo_consulta_chave((string) ($r['consulta'] ?? ''));
+}
 
 /**
  * Grava um redirecionamento (ou devolve o id do igual que já existe). origem: caminho sem barras nas pontas (exact,
- * contains, start, end) ou expressão regular (regex); destino: caminho do site ou endereço completo.
+ * contains, start, end) ou expressão regular (regex, conferida no caminho sem e com a barra do começo); destino: caminho
+ * relativo ao site ou endereço completo. extra (1.9.2): quem ('' | logado | deslogado), params ('' = ignora a consulta |
+ * exato = só com a consulta da regra | passa = leva a consulta ao destino) e consulta (a da regra exata).
  */
-function suds_planner_seo_redir_salvar($origem, $destino, $codigo = 301, $comparacao = 'exact', $fonte = 'manual', $ref = 0) {
+function suds_planner_seo_redir_salvar($origem, $destino, $codigo = 301, $comparacao = 'exact', $fonte = 'manual', $ref = 0, $extra = []) {
     global $wpdb;
+    $quem = in_array($extra['quem'] ?? '', ['logado', 'deslogado'], true) ? $extra['quem'] : '';
+    $params = in_array($extra['params'] ?? '', ['exato', 'passa'], true) ? $extra['params'] : '';
+    $consulta = $params === 'exato' ? substr(suds_planner_seo_consulta_chave($extra['consulta'] ?? ''), 0, 255) : '';
     $comparacao = in_array($comparacao, ['exact', 'contains', 'start', 'end', 'regex'], true) ? $comparacao : 'exact';
     // exato: sem barras nas pontas (como o caminho do pedido); começa/contém/termina: só sem a barra do começo,
     // para "blog-antigo/" não passar a pegar "blog-antigos"
@@ -1409,16 +1631,16 @@ function suds_planner_seo_redir_salvar($origem, $destino, $codigo = 301, $compar
     $destino = trim((string) $destino);
     if ($origem === '' || mb_strlen($origem) > 255 || ($destino === '' && $codigo < 400)) { return 0; }
     $t = suds_planner_seo_redir_tabela();
-    $ja = $wpdb->get_var($wpdb->prepare("SELECT id FROM {$t} WHERE origem = %s AND comparacao = %s AND ativo = 1 LIMIT 1", $origem, $comparacao)); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin ($wpdb->prefix + nome fixo)
+    $ja = $wpdb->get_var($wpdb->prepare("SELECT id FROM {$t} WHERE origem = %s AND comparacao = %s AND quem = %s AND consulta = %s AND ativo = 1 LIMIT 1", $origem, $comparacao, $quem, $consulta)); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin ($wpdb->prefix + nome fixo)
+    delete_transient('suds_planner_seo_redir_outros');
+    delete_transient('suds_planner_seo_desvia');
     if ($ja) {
-        $wpdb->update($t, ['destino' => $destino, 'codigo' => $codigo], ['id' => (int) $ja]); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin
-        delete_transient('suds_planner_seo_redir_outros');
+        $wpdb->update($t, ['destino' => $destino, 'codigo' => $codigo, 'params' => $params], ['id' => (int) $ja]); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin
         return (int) $ja;
     }
     $linha = ['origem' => $origem, 'comparacao' => $comparacao, 'destino' => $destino, 'codigo' => $codigo, 'fonte' => substr((string) $fonte, 0, 20),
-              'ref' => (int) $ref, 'criado' => current_time('mysql', true)];
+              'ref' => (int) $ref, 'quem' => $quem, 'params' => $params, 'consulta' => $consulta, 'criado' => current_time('mysql', true)];
     $wpdb->insert($t, $linha); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin
-    delete_transient('suds_planner_seo_redir_outros');
     return (int) $wpdb->insert_id;
 }
 
@@ -1438,49 +1660,101 @@ function suds_planner_seo_importar() {
             }
         }
     }
-    // SEOPress: redirecionamento ligado num post (o endereço dele vai para outro) e os do SEOPress PRO (tipo seopress_404)
+    // SEOPress: redirecionamento ligado num post (o endereço dele vai para outro) e os do SEOPress PRO (tipo seopress_404),
+    // com o modo (expressão regular), quem vê (logado, deslogado), os parâmetros (exatos, ignorados, levados ao destino) e o
+    // 410/451 sem destino (1.9.2). O que não dá para levar fica na lista de avisos da tela, nunca some calado
+    $avisos = [];
     $ids = !suds_planner_seo_herda('seopress') ? [] : $wpdb->get_col($wpdb->prepare("SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s AND meta_value = %s", '_seopress_redirections_enabled', 'yes')); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- importacao unica
     foreach ((array) $ids as $id) {
         $p = get_post((int) $id);
-        $dest = (string) get_post_meta((int) $id, '_seopress_redirections_value', true);
-        $quem = (string) get_post_meta((int) $id, '_seopress_redirections_logged_status', true);
-        if (!$p || $dest === '' || $quem === 'only_logged_in') { continue; }
-        $origem = $p->post_type === 'seopress_404' ? $p->post_title : suds_planner_seo_caminho_de(get_permalink($p));
-        $cod = (int) get_post_meta((int) $id, '_seopress_redirections_type', true);
-        if (suds_planner_seo_redir_salvar($origem, $dest, $cod ?: 301, 'exact', 'seopress', (int) $id)) { $n++; }
+        if (!$p) { continue; }
+        $m = function ($k) use ($id) { return trim((string) get_post_meta((int) $id, '_seopress_redirections_' . $k, true)); };
+        $dest = $m('value');
+        $cod = (int) $m('type') ?: 301;
+        $quem = ['only_logged_in' => 'logado', 'only_not_logged_in' => 'deslogado'][$m('logged_status')] ?? '';
+        $pro = $p->post_type === 'seopress_404';
+        // parâmetros: só os do PRO (vazio = exatos, como nele); o do post (SEOPress grátis) redireciona com qualquer consulta
+        $params = !$pro ? '' : (['without_param' => '', 'with_ignored_param' => 'passa'][$m('param')] ?? 'exato');
+        $de = $pro ? trim((string) $p->post_title) : (string) get_permalink($p);
+        $regex = $pro && $m('enabled_regex') === 'yes';
+        $consulta = '';
+        if ($regex) {
+            $origem = $de;
+        } else {
+            $consulta = (string) wp_parse_url($de, PHP_URL_QUERY);
+            $origem = preg_match('#^https?://#i', $de) ? suds_planner_seo_caminho_de($de) : trim(rawurldecode((string) strtok($de, '?')), '/');
+        }
+        $nome = ($regex ? 'regex ' : '/') . $origem;
+        if (!in_array($cod, [301, 302, 307, 308, 410, 451], true)) { $avisos[] = $nome . ': código ' . $cod . ' não suportado'; continue; }
+        if ($dest === '' && $cod < 400) { $avisos[] = $nome . ': sem destino'; continue; }
+        if ($regex && @preg_match('~' . str_replace('~', '\~', $origem) . '~i', '') === false) { $avisos[] = $nome . ': expressão inválida'; continue; } // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- so testa a expressao
+        if (suds_planner_seo_redir_salvar($origem, $dest, $cod, $regex ? 'regex' : 'exact', 'seopress', (int) $id, ['quem' => $quem, 'params' => $params, 'consulta' => $consulta])) {
+            $n++;
+        } else {
+            $avisos[] = $nome . ': origem vazia ou longa demais';
+        }
     }
+    // e o da categoria, tag ou termo (o endereço do termo vai para outro), que a 1.9.1 deixava de fora
+    $termos = !suds_planner_seo_herda('seopress') ? [] : $wpdb->get_col($wpdb->prepare("SELECT term_id FROM {$wpdb->termmeta} WHERE meta_key = %s AND meta_value = %s", '_seopress_redirections_enabled', 'yes')); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- importacao unica
+    foreach ((array) $termos as $tid) {
+        $termo = get_term((int) $tid);
+        $link = $termo && !is_wp_error($termo) ? get_term_link($termo) : '';
+        if (!is_string($link) || $link === '') { continue; }
+        $m = function ($k) use ($tid) { return trim((string) get_term_meta((int) $tid, '_seopress_redirections_' . $k, true)); };
+        $origem = suds_planner_seo_caminho_de($link);
+        $quem = ['only_logged_in' => 'logado', 'only_not_logged_in' => 'deslogado'][$m('logged_status')] ?? '';
+        if ($m('value') === '') { $avisos[] = '/' . $origem . ': sem destino'; continue; }
+        if (suds_planner_seo_redir_salvar($origem, $m('value'), (int) $m('type') ?: 301, 'exact', 'seopress', 0, ['quem' => $quem])) { $n++; }
+    }
+    update_option('suds_planner_seo_import_avisos', array_slice($avisos, 0, 50), false);
     return $n;
 }
 
-function suds_planner_seo_redir_achar($p) {
+// a regra do caminho (sem barras nas pontas) e da consulta do pedido; alvo = o texto em que a expressão regular bateu (o
+// caminho, com ou sem a barra do começo)
+function suds_planner_seo_redir_achar($p, $consulta = '') {
     global $wpdb;
     $t = suds_planner_seo_redir_tabela();
-    $r = $wpdb->get_row($wpdb->prepare("SELECT id, origem, comparacao, destino, codigo FROM {$t} WHERE ativo = 1 AND comparacao = 'exact' AND origem = %s ORDER BY id DESC LIMIT 1", $p), ARRAY_A); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin, consulta pelo indice a cada pedido
-    if ($r) { return $r; }
+    $exatas = $wpdb->get_results($wpdb->prepare("SELECT id, origem, comparacao, destino, codigo, quem, params, consulta FROM {$t} WHERE ativo = 1 AND comparacao = 'exact' AND origem = %s ORDER BY id DESC LIMIT 20", $p), ARRAY_A); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin, consulta pelo indice a cada pedido
+    foreach ((array) $exatas as $r) {
+        if (suds_planner_seo_redir_vale($r, $consulta)) { return $r + ['alvo' => $p]; }
+    }
     $outros = get_transient('suds_planner_seo_redir_outros');
     if (!is_array($outros)) {
-        $outros = (array) $wpdb->get_results("SELECT id, origem, comparacao, destino, codigo FROM {$t} WHERE ativo = 1 AND comparacao <> 'exact' ORDER BY id DESC LIMIT 500", ARRAY_A); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin, guardado no transient
+        $outros = (array) $wpdb->get_results("SELECT id, origem, comparacao, destino, codigo, fonte, quem, params, consulta FROM {$t} WHERE ativo = 1 AND comparacao <> 'exact' ORDER BY id DESC LIMIT 500", ARRAY_A); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin, guardado no transient
         set_transient('suds_planner_seo_redir_outros', $outros, DAY_IN_SECONDS);
     }
     foreach ($outros as $r) {
+        if (!suds_planner_seo_redir_vale($r, $consulta)) { continue; }
         $o = (string) $r['origem'];
+        $alvo = $p;
         switch ($r['comparacao']) {
             case 'contains': $ok = stripos($p, $o) !== false; break;
             case 'start': $ok = stripos($p, $o) === 0; break;
             case 'end': $ok = $o !== '' && strtolower(substr($p, -strlen($o))) === strtolower($o); break;
-            case 'regex': $ok = @preg_match('~' . str_replace('~', '\~', $o) . '~i', $p) === 1; break; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- expressao cadastrada pode ser invalida
+            case 'regex':
+                // o SEOPress confere o caminho com a barra do começo (^/antigo/), o Rank Math sem ela (^antigo/): primeiro o
+                // jeito do plugin de onde a regra veio, depois o outro
+                $re = '~' . str_replace('~', '\~', $o) . '~i';
+                $ok = false;
+                foreach (($r['fonte'] ?? '') === 'seopress' ? ['/' . $p, $p] : [$p, '/' . $p] as $x) {
+                    if (@preg_match($re, $x) === 1) { $ok = true; $alvo = $x; break; } // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- expressao cadastrada pode ser invalida
+                }
+                break;
             default: $ok = false;
         }
-        if ($ok) { return $r; }
+        if ($ok) { return $r + ['alvo' => $alvo]; }
     }
     return null;
 }
 
 add_action('template_redirect', function () {
     if (!suds_planner_seo_ligado()) { return; }
-    $p = suds_planner_seo_caminho_de(suds_planner_seo_pedido());
+    $pedido = suds_planner_seo_pedido();
+    $p = suds_planner_seo_caminho_de($pedido);
     if ($p === '') { return; }
-    $r = suds_planner_seo_redir_achar($p);
+    $consulta = (string) wp_parse_url($pedido, PHP_URL_QUERY);
+    $r = suds_planner_seo_redir_achar($p, $consulta);
     if (!$r) { return; }
     global $wpdb;
     $wpdb->query($wpdb->prepare('UPDATE ' . suds_planner_seo_redir_tabela() . ' SET acessos = acessos + 1 WHERE id = %d', (int) $r['id'])); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin ($wpdb->prefix + nome fixo)
@@ -1494,10 +1768,16 @@ add_action('template_redirect', function () {
     }
     $dest = (string) $r['destino'];
     if ($r['comparacao'] === 'regex') {
-        $x = @preg_replace('~' . str_replace('~', '\~', (string) $r['origem']) . '~i', $dest, $p); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- expressao cadastrada pode ser invalida
-        if (is_string($x)) { $dest = $x; }
+        // os grupos da expressão ($1 ou \1) entram no destino
+        if (@preg_match('~' . str_replace('~', '\~', (string) $r['origem']) . '~i', (string) $r['alvo'], $m, PREG_OFFSET_CAPTURE) === 1) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- expressao cadastrada pode ser invalida
+            $dest = preg_replace_callback('/\$(\d+)|\\\\(\d+)/', function ($g) use ($m) {
+                $i = (int) ($g[1] !== '' ? $g[1] : $g[2]);
+                return isset($m[$i]) && $m[$i][1] >= 0 ? $m[$i][0] : '';
+            }, $dest);
+        }
     }
-    if (!preg_match('#^https?://#i', $dest)) { $dest = home_url('/' . ltrim($dest, '/')); }
+    $dest = suds_planner_seo_redir_url($dest);
+    if ($r['params'] === 'passa' && $consulta !== '') { $dest .= (strpos($dest, '?') === false ? '?' : '&') . $consulta; }
     if (suds_planner_seo_caminho_de($dest) === $p && wp_parse_url($dest, PHP_URL_HOST) === wp_parse_url(home_url(), PHP_URL_HOST)) { return; } // nao volta para o mesmo endereco
     wp_redirect(esc_url_raw($dest), in_array($cod, [301, 302, 307, 308], true) ? $cod : 301, 'SUDS Planner'); // phpcs:ignore WordPress.Security.SafeRedirect.wp_redirect_wp_redirect -- destino cadastrado pelo administrador do site (pode ser outro dominio)
     exit;
@@ -1514,9 +1794,9 @@ add_action('post_updated', function ($id, $depois, $antes) {
     if ($velho === '' || $novo === '' || $velho === $novo) { return; }
     global $wpdb;
     $t = suds_planner_seo_redir_tabela();
-    $novo_rel = wp_make_link_relative($novo_url);
-    $wpdb->query($wpdb->prepare("DELETE FROM {$t} WHERE comparacao = 'exact' AND origem = %s", $novo)); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin
-    $wpdb->query($wpdb->prepare("UPDATE {$t} SET destino = %s WHERE destino IN (%s, %s)", $novo_rel, wp_make_link_relative($velho_url), $velho_url)); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin
+    $novo_rel = suds_planner_seo_relativo($novo_url);      // relativo ao site (1.9.2): no site em /blog, /novo e não /blog/novo
+    $wpdb->query($wpdb->prepare("DELETE FROM {$t} WHERE comparacao = 'exact' AND origem = %s AND quem = '' AND consulta = ''", $novo)); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin
+    $wpdb->query($wpdb->prepare("UPDATE {$t} SET destino = %s WHERE destino IN (%s, %s, %s)", $novo_rel, suds_planner_seo_relativo($velho_url), wp_make_link_relative($velho_url), $velho_url)); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin
     suds_planner_seo_redir_salvar($velho, $novo_rel, 301, 'exact', 'slug', (int) $id);
 }, 10, 3);
 
@@ -1605,8 +1885,9 @@ function suds_planner_seo_redir_por_origem() {
         $wpdb->query($wpdb->prepare("UPDATE {$t} SET ativo = %d WHERE fonte = %s", suds_planner_seo_herda($p) ? 1 : 0, $p)); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin ($wpdb->prefix + nome fixo), so na troca de estado
     }
     delete_transient('suds_planner_seo_redir_outros');
-    delete_transient('suds_planner_seo_noindex');
+    suds_planner_seo_limpa_sitemap();
     delete_transient('suds_planner_seo_termos_fora');
+    delete_transient('suds_planner_seo_termos_indexar');
     delete_transient('suds_planner_seo_sp_esquemas');
 }
 
@@ -1703,14 +1984,27 @@ add_action('rest_api_init', function () {
 });
 
 // ---------- admin: caixa no editor, colunas e edição rápida ----------
+// texto com variáveis (%title%, %%sitename%%...): sem HTML e sem quebras, mas com os % intactos (1.9.2). O
+// sanitize_text_field tira "%ca" de %category% e "%da" de %date% como se fossem bytes codificados. Variável desconhecida
+// fica gravada como veio e some na hora de montar o título (suds_planner_seo_vars)
+function suds_planner_seo_limpa_modelo($v, $linhas = false) {
+    $v = wp_strip_all_tags(wp_pre_kses_less_than(wp_check_invalid_utf8((string) $v)), !$linhas);
+    return trim(preg_replace($linhas ? '/[^\S\n]+/u' : '/\s+/u', ' ', $v));
+}
+// canonical: só http ou https, com os %xx do endereço (o sanitize_text_field transformava /a%C3%A7%C3%A3o/ em /ao/)
+function suds_planner_seo_limpa_url($v) {
+    $v = trim((string) $v);
+    return preg_match('#^https?://[^\s<>"]+$#i', $v) ? esc_url_raw($v, ['http', 'https']) : '';
+}
+
 function suds_planner_seo_salvar_post($id) {
     if (!isset($_POST['suds_seo_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['suds_seo_nonce'])), 'suds_seo_salvar')) { return; }
     if ((defined('DOING_AUTOSAVE') && DOING_AUTOSAVE) || wp_is_post_revision($id) || !current_user_can('edit_post', $id)) { return; }
     $campos = [
-        'title'     => isset($_POST['suds_seo_title']) ? sanitize_text_field(wp_unslash($_POST['suds_seo_title'])) : null,
-        'desc'      => isset($_POST['suds_seo_desc']) ? trim(preg_replace('/\s+/', ' ', sanitize_textarea_field(wp_unslash($_POST['suds_seo_desc'])))) : null,
+        'title'     => isset($_POST['suds_seo_title']) ? suds_planner_seo_limpa_modelo(wp_unslash($_POST['suds_seo_title'])) : null, // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- limpo pelo suds_planner_seo_limpa_modelo (sem HTML, com as variaveis %)
+        'desc'      => isset($_POST['suds_seo_desc']) ? suds_planner_seo_limpa_modelo(wp_unslash($_POST['suds_seo_desc'])) : null, // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- limpo pelo suds_planner_seo_limpa_modelo (sem HTML, com as variaveis %)
         'kw'        => isset($_POST['suds_seo_kw']) ? sanitize_text_field(wp_unslash($_POST['suds_seo_kw'])) : null,
-        'canonical' => isset($_POST['suds_seo_canonical']) ? esc_url_raw(trim(sanitize_text_field(wp_unslash($_POST['suds_seo_canonical'])))) : null,
+        'canonical' => isset($_POST['suds_seo_canonical']) ? suds_planner_seo_limpa_url(wp_unslash($_POST['suds_seo_canonical'])) : null, // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- limpo pelo suds_planner_seo_limpa_url (http/https, esc_url_raw)
         'noindex'   => isset($_POST['suds_seo_noindex']) ? sanitize_text_field(wp_unslash($_POST['suds_seo_noindex'])) : null,
     ];
     if ($campos['noindex'] !== null && !in_array($campos['noindex'], ['', '0', '1'], true)) { $campos['noindex'] = ''; }
@@ -1864,7 +2158,7 @@ function suds_planner_seo_sanitizar_cfg($in) {
             case 'trio': $v = in_array($v, ['1', '0'], true) ? $v : ''; break;
             case 'herdar': $v = in_array($v, ['rank_math', 'seopress', 'ambos'], true) ? $v : ''; break;
             case 'url': $v = esc_url_raw(trim($v)); break;
-            case 'textarea': $v = sanitize_textarea_field($v); break;
+            case 'textarea': $v = suds_planner_seo_limpa_modelo($v, true); break;
             case 'select': $v = isset($c[3][$v]) || preg_match('/^[A-Za-z]+$/', $v) ? $v : ''; break;
             case 'linhas':
                 $ok = [];
@@ -1874,7 +2168,7 @@ function suds_planner_seo_sanitizar_cfg($in) {
                 }
                 $v = implode("\n", $ok);
                 break;
-            default: $v = sanitize_text_field($v);
+            default: $v = suds_planner_seo_limpa_modelo($v);       // os modelos têm variáveis com %
         }
         if (in_array($k, ['verif_google', 'verif_bing'], true) && preg_match('/content=["\']?([^"\'\s>]+)/i', (string) ($in[$k] ?? ''), $m)) {
             $v = sanitize_text_field($m[1]);     // colaram a tag <meta> inteira
@@ -1957,7 +2251,7 @@ function suds_planner_seo_sanitizar_schema($in) {
                 case 'campo': $v = preg_replace('/[^A-Za-z0-9_-]/', '', $v); break;
                 case 'campos': $v = implode(', ', array_filter(preg_replace('/[^A-Za-z0-9_*-]/', '', preg_split('/[\s,;]+/', $v)), 'strlen')); break;
                 // o sanitize_text_field tiraria os %xx das variáveis (%category%, %date%...)
-                case 'nome': $v = trim(preg_replace('/\s+/u', ' ', wp_strip_all_tags($v))); break;
+                case 'nome': $v = suds_planner_seo_limpa_modelo($v); break;
                 default: $v = sanitize_text_field($v);
             }
             if ($v !== '') { $l[$k] = $v; }
@@ -2054,13 +2348,22 @@ function suds_planner_seo_schema_tipos_html() {
 function suds_planner_seo_redir_html() {
     global $wpdb;
     $t = suds_planner_seo_redir_tabela();
-    $rows = $wpdb->get_results("SELECT origem, comparacao, destino, codigo, fonte, acessos FROM {$t} WHERE ativo = 1 ORDER BY id DESC LIMIT 50", ARRAY_A); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin, tela do admin
+    $rows = $wpdb->get_results("SELECT origem, comparacao, destino, codigo, fonte, acessos, quem, params, consulta FROM {$t} WHERE ativo = 1 ORDER BY id DESC LIMIT 50", ARRAY_A); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin, tela do admin
     $n = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$t} WHERE ativo = 1"); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabela propria do plugin, tela do admin
     echo '<h2>Redirecionamentos (' . (int) $n . ')</h2>';
+    $avisos = get_option('suds_planner_seo_import_avisos');
+    if (is_array($avisos) && $avisos) {
+        echo '<div class="notice notice-warning inline"><p>' . esc_html('Não importados do SEOPress (' . count($avisos) . '):') . '</p><ul>';
+        foreach ($avisos as $a) { echo '<li>' . esc_html((string) $a) . '</li>'; }
+        echo '</ul></div>';
+    }
     if (!$rows) { echo '<p>Nenhum redirecionamento.</p>'; return; }
     echo '<table class="widefat striped"><thead><tr><th>De</th><th>Para</th><th>Código</th><th>Origem</th><th>Acessos</th></tr></thead><tbody>';
     foreach ($rows as $r) {
-        $de = $r['comparacao'] === 'exact' ? '/' . $r['origem'] : $r['comparacao'] . ': ' . $r['origem'];
+        $de = $r['comparacao'] === 'exact' ? '/' . $r['origem'] . ($r['consulta'] !== '' ? '?' . $r['consulta'] : '') : $r['comparacao'] . ': ' . $r['origem'];
+        $cond = array_filter([$r['quem'] === 'logado' ? 'só logado' : ($r['quem'] === 'deslogado' ? 'só visitante' : ''),
+                              $r['params'] === 'exato' ? 'parâmetros exatos' : ($r['params'] === 'passa' ? 'leva os parâmetros' : '')]);
+        if ($cond) { $de .= ' (' . implode(', ', $cond) . ')'; }
         printf('<tr><td>%s</td><td>%s</td><td>%d</td><td>%s</td><td>%d</td></tr>', esc_html($de), esc_html($r['destino']), (int) $r['codigo'], esc_html($r['fonte']), (int) $r['acessos']);
     }
     echo '</tbody></table>';

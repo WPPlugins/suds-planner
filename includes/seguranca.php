@@ -8,7 +8,8 @@
  * - Portas de entrada fechadas: tentativas de login limitadas por IP, XML-RPC desligado (fica com o Jetpack), lista de
  *   usuários escondida de quem não entrou, editor de arquivos do painel desligado, PHP bloqueado na pasta de uploads
  *   (.htaccess, Apache e LiteSpeed) e cabeçalhos básicos. Com outro plugin de segurança ativo (AIOS, Wordfence,
- *   Solid...) essas ficam com ele e voltam sozinhas quando ele é desativado.
+ *   Solid...), só a proteção que ele confirma fazer fica com ele (1.9.2, uma por uma; ver suds_planner_seg_decide) e
+ *   volta sozinha quando ele é desativado ou a desliga.
  * - Plugins atualizados sozinhos assim que sai a versão nova; o tema, 7 dias depois (a correção de uma versão com erro
  *   costuma sair nesse prazo).
  * - Conferência diária (seguranca-conferencia.php) e spam nos formulários (formularios.php).
@@ -60,43 +61,131 @@ function suds_planner_seg_sanitizar($in) {
     return array_merge(is_array($o) ? $o : [], suds_planner_seg_limpa(is_array($in) ? $in : []));
 }
 
-// outro plugin de segurança ativo: as proteções de entrada ficam com ele (as duas brigariam ou dobrariam)
-function suds_planner_seg_outro() {
-    static $r = null;
-    if ($r !== null) { return $r; }
-    $ativos = (array) get_option('active_plugins', []);
-    if (is_multisite()) { $ativos = array_merge($ativos, array_keys((array) get_site_option('active_sitewide_plugins', []))); }
-    $outros = ['all-in-one-wp-security-and-firewall' => 'All-In-One Security (AIOS)', 'wordfence' => 'Wordfence',
-               'better-wp-security' => 'Solid Security', 'ithemes-security-pro' => 'Solid Security Pro', 'sucuri-scanner' => 'Sucuri Security',
-               'wp-defender' => 'Defender', 'defender-security' => 'Defender', 'wp-simple-firewall' => 'Shield Security',
-               'secupress' => 'SecuPress', 'secupress-pro' => 'SecuPress Pro', 'bulletproof-security' => 'BulletProof Security',
-               'wp-cerber' => 'WP Cerber', 'malcare-security' => 'MalCare', 'jetpack-protect' => 'Jetpack Protect',
-               'ninjafirewall' => 'NinjaFirewall', 'cleantalk-security' => 'CleanTalk Security'];
-    $r = ['slug' => '', 'nome' => ''];
-    foreach ($ativos as $p) {
-        $slug = strtok((string) $p, '/');
-        if (isset($outros[$slug])) { $r = ['slug' => $slug, 'nome' => $outros[$slug]]; break; }
-    }
-    return $r;
+/*
+ * Outro plugin de segurança (1.9.2, auditoria F02): cada proteção de entrada é decidida sozinha. O SUDS só sai da frente
+ * de uma proteção quando um plugin ATIVO (instalado e desativado não conta) confirma pela configuração dele que faz
+ * aquilo mesmo. Instalado, ativo com o recurso desligado ou sem como confirmar: o SUDS segue com ela (repetir não briga:
+ * o bloqueio do XML-RPC, o da lista de usuários e o .htaccess só somam "não"; o cabeçalho só sai se ninguém mandou; a
+ * constante do editor só é definida se ninguém definiu).
+ *   login       Limit Login Attempts Reloaded, Loginizer, Login LockDown, WPS Limit Login, Limit Login Attempts: ativos,
+ *               limitam (é só o que fazem). Wordfence: wfConfig loginSecurityEnabled. AIOS: aiowps_enable_login_lockdown
+ *               (aio_wp_security_configs). Solid Security: módulo brute-force ativo.
+ *   usuarios    Wordfence: wfConfig loginSec_disableAuthorScan (?author, REST, oEmbed e sitemap). O "users enumeration"
+ *               do AIOS só barra o ?author (não a REST): o SUDS segue.
+ *   editor      DISALLOW_FILE_EDIT já definido antes do SUDS (wp-config.php ou outro plugin): true vale; false é escolha
+ *               do dono no wp-config.php (desligado).
+ *   xmlrpc      exceção: o Jetpack (e os plugins com a conexão dele) usa o XML-RPC; o SUDS não bloqueia (desligado).
+ *   uploads_php, cabecalhos e o resto: sempre o SUDS.
+ * Sucuri (scanner), Defender, Shield, SecuPress, BulletProof, Cerber, MalCare, Jetpack Protect, NinjaFirewall e CleanTalk
+ * aparecem como plugin ativo, mas não tiram nenhuma proteção do SUDS (não há como confirmar o que estão fazendo).
+ * Estado de cada uma (REST protecoes_estado): ativo (o SUDS faz), delegado (o plugin X faz, confirmado), desligado (pela
+ * configuração ou exceção) e desconhecido (o SUDS faria, mas não deu para confirmar que vale: uploads sem o bloco).
+ */
+function suds_planner_seg_conhecidos() {
+    return ['all-in-one-wp-security-and-firewall' => 'All-In-One Security (AIOS)', 'wordfence' => 'Wordfence',
+            'better-wp-security' => 'Solid Security', 'ithemes-security-pro' => 'Solid Security Pro', 'sucuri-scanner' => 'Sucuri Security',
+            'wp-defender' => 'Defender', 'defender-security' => 'Defender', 'wp-simple-firewall' => 'Shield Security',
+            'secupress' => 'SecuPress', 'secupress-pro' => 'SecuPress Pro', 'bulletproof-security' => 'BulletProof Security',
+            'wp-cerber' => 'WP Cerber', 'malcare-security' => 'MalCare', 'jetpack-protect' => 'Jetpack Protect',
+            'ninjafirewall' => 'NinjaFirewall', 'cleantalk-security' => 'CleanTalk Security'];
 }
 
-// plugin que só limita o login: o limite do SUDS sai do caminho
-function suds_planner_seg_outro_login() {
+// plugins que só limitam o login (ativos = limitando)
+function suds_planner_seg_so_login() {
+    return ['limit-login-attempts-reloaded' => 'Limit Login Attempts Reloaded', 'loginizer' => 'Loginizer', 'login-lockdown' => 'Login LockDown',
+            'wps-limit-login' => 'WPS Limit Login', 'limit-login-attempts' => 'Limit Login Attempts'];
+}
+
+// slugs dos plugins ativos (no multisite, também os ativos na rede)
+function suds_planner_seg_plugins_ativos() {
     $ativos = (array) get_option('active_plugins', []);
-    foreach (['limit-login-attempts-reloaded', 'loginizer', 'login-lockdown', 'wps-limit-login', 'limit-login-attempts'] as $s) {
-        foreach ($ativos as $p) {
-            if (strtok((string) $p, '/') === $s) { return $s; }
+    if (is_multisite()) { $ativos = array_merge($ativos, array_keys((array) get_site_option('active_sitewide_plugins', []))); }
+    $out = [];
+    foreach ($ativos as $p) { $out[(string) strtok((string) $p, '/')] = true; }
+    return $out;
+}
+
+// o plugin $slug confirma que faz a proteção $k: true, false (desligada nele) ou null (não dá para saber)
+function suds_planner_seg_cobre($slug, $k) {
+    try {
+        if ($k === 'login' && isset(suds_planner_seg_so_login()[$slug])) { return true; }
+        if ($slug === 'wordfence' && in_array($k, ['login', 'usuarios'], true)) {
+            if (!class_exists('wfConfig') || !is_callable(['wfConfig', 'get'])) { return null; }
+            return (bool) call_user_func(['wfConfig', 'get'], $k === 'login' ? 'loginSecurityEnabled' : 'loginSec_disableAuthorScan');
         }
+        if ($slug === 'all-in-one-wp-security-and-firewall' && $k === 'login') {
+            $c = get_option('aio_wp_security_configs');
+            if (!is_array($c) || !array_key_exists('aiowps_enable_login_lockdown', $c)) { return null; }
+            return (string) $c['aiowps_enable_login_lockdown'] === '1';
+        }
+        if (in_array($slug, ['better-wp-security', 'ithemes-security-pro'], true) && $k === 'login') {
+            if (!class_exists('ITSEC_Modules') || !is_callable(['ITSEC_Modules', 'is_active'])) { return null; }
+            return (bool) call_user_func(['ITSEC_Modules', 'is_active'], 'brute-force');
+        }
+    } catch (Throwable $x) {
+        return null;
+    }
+    return null;
+}
+
+/**
+ * A decisão de cada proteção de entrada: ['estado' => ativo|delegado|desligado, 'plugin' => slug, 'nome' => ..., 'motivo' => ...].
+ * Sem cache entre mudanças: a chave inclui a configuração e os plugins ativos.
+ */
+function suds_planner_seg_decide($k) {
+    static $memo = [];
+    $ativos = suds_planner_seg_plugins_ativos();
+    $chave = $k . '|' . md5(serialize([suds_planner_seg_cfg($k), array_keys($ativos), defined('DISALLOW_FILE_EDIT') ? DISALLOW_FILE_EDIT : null,
+                                       !empty($GLOBALS['suds_planner_seg_editor_definido'])]));
+    if (isset($memo[$chave])) { return $memo[$chave]; }
+    $r = ['estado' => 'ativo', 'plugin' => '', 'nome' => 'SUDS Planner', 'motivo' => ''];
+    if (!suds_planner_seg_cfg($k)) {
+        $r = ['estado' => 'desligado', 'plugin' => '', 'nome' => '', 'motivo' => 'desligada na configuração do SUDS Planner'];
+    } elseif ($k === 'xmlrpc' && (defined('JETPACK__VERSION') || class_exists('Jetpack') || class_exists('Automattic\\Jetpack\\Connection\\Manager'))) {
+        $r = ['estado' => 'desligado', 'plugin' => 'jetpack', 'nome' => 'Jetpack', 'motivo' => 'o Jetpack usa o XML-RPC para falar com o WordPress.com'];
+    } elseif ($k === 'editor' && defined('DISALLOW_FILE_EDIT') && empty($GLOBALS['suds_planner_seg_editor_definido'])) {
+        $r = DISALLOW_FILE_EDIT
+            ? ['estado' => 'delegado', 'plugin' => '', 'nome' => 'wp-config.php ou outro plugin', 'motivo' => 'DISALLOW_FILE_EDIT já estava definido']
+            : ['estado' => 'desligado', 'plugin' => '', 'nome' => 'wp-config.php', 'motivo' => 'DISALLOW_FILE_EDIT definido como false no wp-config.php'];
+    } else {
+        $nomes = suds_planner_seg_so_login() + suds_planner_seg_conhecidos();
+        $sem = [];
+        foreach (array_keys($ativos) as $slug) {
+            if (!isset($nomes[$slug])) { continue; }
+            $c = suds_planner_seg_cobre($slug, $k);
+            if ($c === true) {
+                $r = ['estado' => 'delegado', 'plugin' => $slug, 'nome' => $nomes[$slug], 'motivo' => 'confirmado na configuração do ' . $nomes[$slug]];
+                break;
+            }
+            if ($c === false) { $sem[] = $nomes[$slug] . ' (desligado nele)'; }
+        }
+        if ($r['estado'] === 'ativo' && $sem) { $r['motivo'] = 'o SUDS segue: ' . implode(', ', $sem); }
+    }
+    return $memo[$chave] = $r;
+}
+
+// o plugin de segurança (da lista dos conhecidos) que ficou com alguma proteção de entrada; vazio = nenhum
+function suds_planner_seg_outro() {
+    foreach (suds_planner_seg_entrada() as $k) {
+        $d = suds_planner_seg_decide($k);
+        if ($d['estado'] === 'delegado' && isset(suds_planner_seg_conhecidos()[$d['plugin']])) { return ['slug' => $d['plugin'], 'nome' => $d['nome']]; }
+    }
+    return ['slug' => '', 'nome' => ''];
+}
+
+// plugin que só limita o login ativo (o limite do SUDS sai do caminho)
+function suds_planner_seg_outro_login() {
+    $ativos = suds_planner_seg_plugins_ativos();
+    foreach (array_keys(suds_planner_seg_so_login()) as $s) {
+        if (isset($ativos[$s])) { return $s; }
     }
     return '';
 }
 
-// a proteção está ligada de fato (escolhida e sem outro plugin cuidando dela)
+// a proteção está ligada de fato no SUDS (escolhida e sem outro plugin confirmado cuidando dela)
 function suds_planner_seg_ativa($k) {
     if (!suds_planner_seg_cfg($k)) { return false; }
-    if (in_array($k, suds_planner_seg_entrada(), true) && suds_planner_seg_outro()['slug'] !== '') { return false; }
-    if ($k === 'login' && suds_planner_seg_outro_login() !== '') { return false; }
-    if ($k === 'xmlrpc' && (defined('JETPACK__VERSION') || class_exists('Jetpack'))) { return false; }
+    if (in_array($k, suds_planner_seg_entrada(), true)) { return suds_planner_seg_decide($k)['estado'] === 'ativo'; }
     return true;
 }
 
@@ -274,6 +363,7 @@ add_filter('wp_sitemaps_add_provider', function ($p, $nome) { return $nome === '
 add_action('plugins_loaded', function () {
     if (suds_planner_seg_ativa('editor') && !defined('DISALLOW_FILE_EDIT')) {
         define('DISALLOW_FILE_EDIT', true); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- constante padrão do WordPress
+        $GLOBALS['suds_planner_seg_editor_definido'] = true;   // quem definiu foi o SUDS (o estado diz "ativo", não "delegado")
     }
 }, 1);
 
@@ -393,9 +483,12 @@ function suds_planner_seg_pendentes() {
 }
 
 // ---------- estado (REST e tela) ----------
+// true/false por proteção (como na 1.9.1): true = o SUDS está fazendo
 function suds_planner_seg_protecoes() {
     $p = [];
     foreach (suds_planner_seg_entrada() as $k) { $p[$k] = suds_planner_seg_ativa($k); }
+    // o editor vale pela constante: escolhido e DISALLOW_FILE_EDIT true (do SUDS ou do wp-config.php, como na 1.9.1)
+    $p['editor'] = (bool) suds_planner_seg_cfg('editor') && defined('DISALLOW_FILE_EDIT') && DISALLOW_FILE_EDIT;
     $u = get_option('suds_planner_seg_uploads');
     $p['uploads_php'] = $p['uploads_php'] && is_array($u) && !empty($u['ok']);   // servidor sem .htaccess (Nginx): não há bloco
     $p['comentarios_bloqueados'] = suds_planner_seg_comentarios_fechados();
@@ -405,17 +498,53 @@ function suds_planner_seg_protecoes() {
     return $p;
 }
 
+// estado de cada proteção de entrada (1.9.2): ativo, delegado (a quem), desligado (por quê) ou desconhecido
+function suds_planner_seg_protecoes_estado() {
+    $out = [];
+    foreach (suds_planner_seg_entrada() as $k) {
+        $d = suds_planner_seg_decide($k);
+        if ($k === 'uploads_php' && $d['estado'] === 'ativo') {
+            $u = get_option('suds_planner_seg_uploads');
+            if (!is_array($u) || empty($u['ok'])) {
+                $d = ['estado' => 'desconhecido', 'plugin' => '', 'nome' => 'SUDS Planner', 'motivo' => is_array($u)
+                    ? 'o bloco do SUDS não está no uploads/.htaccess (servidor sem .htaccess, como o Nginx, ou pasta sem permissão de escrita)'
+                    : 'ainda não conferido (o painel ou a conferência diária grava o bloco)'];
+            }
+        }
+        $out[$k] = $d;
+    }
+    return $out;
+}
+
+// os plugins de segurança reconhecidos que estão ativos e o que cada um ficou fazendo no lugar do SUDS
+function suds_planner_seg_outros_ativos() {
+    $nomes = suds_planner_seg_conhecidos() + suds_planner_seg_so_login();
+    $out = [];
+    foreach (array_keys(suds_planner_seg_plugins_ativos()) as $slug) {
+        if (isset($nomes[$slug])) { $out[$slug] = ['slug' => $slug, 'nome' => $nomes[$slug], 'cuida' => []]; }
+    }
+    foreach (suds_planner_seg_entrada() as $k) {
+        $d = suds_planner_seg_decide($k);
+        if ($d['estado'] === 'delegado' && isset($out[$d['plugin']])) { $out[$d['plugin']]['cuida'][] = $k; }
+    }
+    return array_values($out);
+}
+
 function suds_planner_seg_estado() {
     $r = suds_planner_seg_relatorio();
     $b = get_option('suds_planner_seg_bloqueios', []);
     $b = is_array($b) ? $b : [];
     ksort($b);
+    $s = suds_planner_seg_situacao();
     return ['ok' => true, 'version' => SUDS_PLANNER_VERSION, 'wp' => get_bloginfo('version'), 'php' => PHP_VERSION,
             'conferido_em' => $r['conferido_em'] ? gmdate('Y-m-d\TH:i:s\Z', (int) $r['conferido_em']) : null,
             'completo' => (bool) $r['completo'], 'duracao_s' => (float) $r['duracao_s'], 'achados' => array_values($r['achados']),
             'administradores' => $r['administradores'], 'protecoes' => suds_planner_seg_protecoes(), 'config' => suds_planner_seg_cfg(),
             'outro_plugin_de_seguranca' => suds_planner_seg_outro()['slug'], 'bloqueios' => (object) $b,
-            'atualizacoes_pendentes' => suds_planner_seg_pendentes()];
+            'atualizacoes_pendentes' => suds_planner_seg_pendentes(),
+            // 1.9.2: só campos novos (o Planner 1.9.1 ignora)
+            'protecoes_estado' => suds_planner_seg_protecoes_estado(), 'outros_plugins_de_seguranca' => suds_planner_seg_outros_ativos(),
+            'situacao' => $s['situacao'], 'andamento' => $s['andamento'], 'nao_examinado' => array_values((array) $r['nao_examinado'])];
 }
 
 // ---------- REST suds/v1/seguranca (token do Planner, ou administrador logado) ----------
@@ -443,7 +572,8 @@ add_action('rest_api_init', function () {
                 if ($req->has_param($k)) { $mudar[$k] = $req->get_param($k); }
             }
             if ($mudar) { suds_planner_seg_cfg_grava($mudar); }
-            return ['ok' => true, 'config' => suds_planner_seg_cfg(), 'protecoes' => suds_planner_seg_protecoes()];
+            return ['ok' => true, 'config' => suds_planner_seg_cfg(), 'protecoes' => suds_planner_seg_protecoes(),
+                    'protecoes_estado' => suds_planner_seg_protecoes_estado()];
         }]);
 });
 
@@ -458,12 +588,18 @@ function suds_planner_seg_caixa($k, $rotulo, $dica = '') {
 }
 
 function suds_planner_seg_config_html() {
-    $outro = suds_planner_seg_outro();
+    $rotulos = ['login' => 'limite de login', 'xmlrpc' => 'XML-RPC', 'usuarios' => 'lista de usuários', 'editor' => 'editor de arquivos',
+                'uploads_php' => 'PHP em uploads', 'cabecalhos' => 'cabeçalhos'];
+    $fora = [];
+    foreach (suds_planner_seg_protecoes_estado() as $k => $d) {
+        if ($d['estado'] === 'delegado') { $fora[] = $rotulos[$k] . ': com o ' . $d['nome']; }
+        if ($d['estado'] === 'desconhecido') { $fora[] = $rotulos[$k] . ': não confirmado (' . $d['motivo'] . ')'; }
+        if ($d['estado'] === 'desligado' && $d['plugin'] !== '') { $fora[] = $rotulos[$k] . ': desligado (' . $d['motivo'] . ')'; }
+    }
     ?>
     <h2 id="suds-seg">Segurança</h2>
-    <p><?php echo esc_html($outro['nome'] !== ''
-        ? 'O ' . $outro['nome'] . ' está ativo e cuida da entrada no site (login, XML-RPC, usuários, uploads, cabeçalhos). Ao desativá-lo, o SUDS Planner assume sozinho. Comentários, formulários, atualizações e a conferência diária seguem com o SUDS Planner.'
-        : 'Leve: nada disto roda nas páginas do site além de uma checagem rápida. Nenhuma opção apaga dado do site.'); ?></p>
+    <p><?php echo esc_html('Leve: nada disto roda nas páginas do site além de uma checagem rápida. Nenhuma opção apaga dado do site.'); ?></p>
+    <?php if ($fora) { echo '<p>' . esc_html('Fora do SUDS Planner agora — ' . implode('; ', $fora) . '. As outras proteções marcadas seguem com o SUDS Planner, mesmo com outro plugin de segurança ativo.') . '</p>'; } ?>
     <table class="form-table" role="presentation">
       <tr><th scope="row">Comentários</th><td><?php suds_planner_seg_caixa('comentarios_permitir', 'Permitir comentários',
         'Desmarcado (padrão), o site não mostra nem aceita comentários, pingbacks ou trackbacks: acaba o spam de comentário. Os que já existem ficam guardados; marcar volta tudo como era.'); ?></td></tr>

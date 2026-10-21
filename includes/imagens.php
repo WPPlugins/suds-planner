@@ -9,13 +9,18 @@
  *   convertido não é convertido de novo (só o que faltar, ou tudo se o arquivo original mudar). Imagem enviada já em
  *   WebP fica como está.
  * - Foto (JPG, e PNG que é foto: 4.000 cores ou mais): WebP com perda na qualidade da tela (86 por padrão). PNG de logo,
- *   arte com texto ou print: WebP sem perda.
+ *   arte com texto ou print: WebP sem perda (conferido no arquivo; servidor que só grava com perda deixa o PNG).
  *   Se o WebP não sair menor que o original, aquele tamanho fica no original ("mantida").
+ * - Cada cópia gravada fica registrada com a impressão (md5) do arquivo: só ela é trocada ou apagada. Um .webp que já
+ *   estava lá (outro conversor) nunca é sobrescrito nem apagado; aquele tamanho fica no original (1.9.2).
  * - No site (nunca no admin, no feed ou nos editores visuais), o endereço de cada imagem que tem cópia passa para o
  *   .webp: img, srcset, fundos no estilo da página e nos dados do Elementor, e os CSS que os construtores gravam em
- *   uploads/ (o do Elementor ganha uma cópia .suds-webp.css com os endereços trocados). As meta tags (og:image) ficam
- *   no original. O banco não muda: nenhum post passa a apontar para o .webp.
- * - Reverter apaga as cópias: o site volta ao original na hora (o plugin limpa o cache de página dos plugins conhecidos).
+ *   uploads/ (o do Elementor ganha uma cópia .suds-webp-<impressão>.css com os endereços trocados: o nome muda quando o
+ *   conteúdo muda, então navegador e CDN nunca usam a cópia velha na página nova). As meta tags (og:image) ficam no
+ *   original. O banco não muda: nenhum post passa a apontar para o .webp.
+ * - Reverter tira as cópias do site na hora (o plugin limpa o cache de página dos plugins conhecidos) e apaga os
+ *   arquivos; a cópia que um CSS já servido usa, e a cópia antiga do CSS, ficam no disco por SUDS_PLANNER_WEBP_CARENCIA
+ *   (7 dias) para quem ainda tem a página ou o CSS antigos em cache não ver fundo quebrado.
  * - Imagens novas: convertidas sozinhas logo depois do envio (WP-Cron), depois da primeira conversão.
  * - Tela: Mídia → WebP (SUDS), com a lista do original e da convertida, Converter e Reverter.
  * - REST suds/v1/imagens (token do Planner, ou administrador logado): o Planner e o Claude veem e comandam.
@@ -26,6 +31,10 @@
 if (!defined('ABSPATH')) { exit; }
 
 define('SUDS_PLANNER_WEBP_TIPOS', ['image/jpeg', 'image/png']);
+// carência: quanto tempo um arquivo que saiu do site (cópia velha de CSS, WebP que um CSS já servido usa) fica no disco.
+// Navegador e CDN guardam o CSS pelo endereço; o HTML novo aponta para outro nome, mas página velha em cache ainda pede
+// o antigo e as imagens dele
+if (!defined('SUDS_PLANNER_WEBP_CARENCIA')) { define('SUDS_PLANNER_WEBP_CARENCIA', 7 * 86400); }
 
 // ---------- configuração ----------
 function suds_planner_webp_cfg() {
@@ -41,10 +50,13 @@ function suds_planner_webp_cfg() {
     ];
 }
 
-// grava só o que mudou: o que nunca foi escolhido segue o padrão (que pode mudar numa versão nova)
+// grava só o que mudou: o que nunca foi escolhido segue o padrão (que pode mudar numa versão nova). mudou só cresce: duas
+// mudanças no mesmo segundo ainda contam como duas (a cópia do CSS servida antes da segunda é refeita)
 function suds_planner_webp_cfg_grava(array $mudar) {
     $o = get_option('suds_planner_webp', []);
-    update_option('suds_planner_webp', array_merge(is_array($o) ? $o : [], $mudar));
+    $o = is_array($o) ? $o : [];
+    if (isset($mudar['mudou'])) { $mudar['mudou'] = max((int) $mudar['mudou'], (int) ($o['mudou'] ?? 0) + 1); }
+    update_option('suds_planner_webp', array_merge($o, $mudar));
 }
 
 // outro plugin que já serve WebP ou AVIF: o do SUDS sai do caminho (as duas trocas brigariam)
@@ -77,10 +89,11 @@ function suds_planner_webp_suporte() {
             $s = '';
         }
     }
-    if ($s === '' && function_exists('imagewebp') && function_exists('gd_info')) {
-        $i = gd_info();
-        if (!empty($i['WebP Support'])) { $s = 'gd'; }
-    }
+    $gd = function_exists('imagewebp') && function_exists('gd_info') && !empty(gd_info()['WebP Support']);
+    if ($s === '' && $gd) { $s = 'gd'; }
+    // hospedagem com Imagick que grava WebP mal pode forçar o GD (ou desligar): só vale o que o servidor tem de fato
+    $f = (string) apply_filters('suds_planner_webp_suporte', $s);
+    if ($f === '' || ($f === 'gd' && $gd)) { $s = $f; }
     return $s;
 }
 
@@ -123,6 +136,158 @@ function suds_planner_webp_registro($id) {
     $r = get_post_meta($id, '_suds_webp', true);
     return is_array($r) ? $r : [];
 }
+
+/**
+ * O .webp ao lado do arquivo ($rel, relativo a uploads/) foi o SUDS que gravou? Só o que é comprovadamente dele é trocado
+ * ou apagado: o registrado com a impressão do arquivo (h, md5; registro de antes da 1.9.2: o tamanho em bytes que ele
+ * gravou), o reservado antes de gravar (conversão que parou no meio) ou o guardado depois de revertido (carência).
+ * Sem registro (metadados apagados, outro conversor): não é dele.
+ */
+function suds_planner_webp_propria($rel, array $reg) {
+    $f = suds_planner_webp_base() . $rel . '.webp';
+    if (strpos($rel, '..') !== false || !is_file($f)) { return false; }
+    $it = $reg['itens'][$rel] ?? null;
+    if (is_array($it) && (int) ($it['webp'] ?? 0) > 0) {
+        if (!empty($it['h'])) { return hash_equals((string) $it['h'], (string) md5_file($f)); }
+        clearstatcache(true, $f);
+        return (int) filesize($f) === (int) $it['webp'];
+    }
+    return isset($reg['reservas'][$rel]) || isset(suds_planner_webp_adiadas()[$rel . '.webp']);
+}
+
+/**
+ * Como o WebP foi gravado, lido no próprio arquivo: 'sem_perda' (bloco VP8L), 'com_perda' (bloco "VP8 ") ou '' (não é
+ * WebP). Os blocos VP8X, ICCP, ANIM e ALPH vêm antes do da imagem.
+ */
+function suds_planner_webp_modo($arquivo) {
+    $h = @fopen($arquivo, 'rb'); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- arquivo local em uploads/, pode ter sumido
+    if (!$h) { return ''; }
+    $cab = (string) fread($h, 12); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- idem
+    $modo = '';
+    if (strlen($cab) === 12 && substr($cab, 0, 4) === 'RIFF' && substr($cab, 8, 4) === 'WEBP') {
+        for ($i = 0; $i < 8; $i++) {
+            $c = (string) fread($h, 8); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- idem
+            if (strlen($c) < 8) { break; }
+            $tipo = substr($c, 0, 4);
+            if ($tipo === 'VP8L') { $modo = 'sem_perda'; break; }
+            if ($tipo === 'VP8 ') { $modo = 'com_perda'; break; }
+            $n = unpack('V', substr($c, 4, 4))[1];
+            if (fseek($h, $n + ($n & 1), SEEK_CUR) !== 0) { break; }
+        }
+    }
+    fclose($h); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- idem
+    return $modo;
+}
+
+/**
+ * Uma imagem por vez: conversão e reversão da mesma imagem não correm juntas (WP-Cron, fila e REST ao mesmo tempo).
+ * INSERT IGNORE na tabela de opções, como a trava das atualizações do WordPress: só um processo cria a linha. Trava de
+ * mais de 10 minutos é de um processo que morreu no meio.
+ */
+function suds_planner_webp_trava($id) {
+    global $wpdb;
+    $k = 'suds_webp_trava_' . (int) $id;
+    for ($i = 0; $i < 2; $i++) {
+        if ($wpdb->query($wpdb->prepare("INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", $k, (string) time()))) { return true; } // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- trava: precisa ir direto ao banco
+        $em = (int) $wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $k)); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- idem
+        if ($em > time() - 600) { return false; }
+        $wpdb->delete($wpdb->options, ['option_name' => $k]); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- idem
+    }
+    return false;
+}
+
+function suds_planner_webp_solta($id) {
+    global $wpdb;
+    $wpdb->delete($wpdb->options, ['option_name' => 'suds_webp_trava_' . (int) $id]); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- trava
+}
+
+// ---------- carência: arquivos que saíram do site e ainda ficam no disco ----------
+// rel (relativo a uploads/, do .webp ou da cópia do CSS) => apagar a partir de (timestamp). Só o que um CSS servido usa e
+// as cópias de CSS: o site lê uma vez por página enquanto troca endereços (o .webp guardado não é mais servido); fora
+// do autoload, porque depois de reverter todas ele não é lido no site.
+function suds_planner_webp_adiadas() {
+    $a = get_option('suds_planner_webp_adiadas', []);
+    return is_array($a) ? $a : [];
+}
+
+function suds_planner_webp_adia(array $rels) {
+    if (!$rels) { return; }
+    $a = suds_planner_webp_adiadas();
+    $ate = time() + SUDS_PLANNER_WEBP_CARENCIA;
+    foreach ($rels as $r) { $a[$r] = max((int) ($a[$r] ?? 0), $ate); }
+    update_option('suds_planner_webp_adiadas', $a, false);
+    if (!wp_next_scheduled('suds_planner_webp_limpeza')) { wp_schedule_single_event($ate + 60, 'suds_planner_webp_limpeza'); }
+}
+
+// o arquivo voltou a ser usado (convertida de novo, mesma cópia de CSS): sai da carência
+function suds_planner_webp_desadia(array $rels) {
+    $a = suds_planner_webp_adiadas();
+    $n = count($a);
+    foreach ($rels as $r) { unset($a[$r]); }
+    if (count($a) !== $n) { update_option('suds_planner_webp_adiadas', $a, false); }
+}
+
+// é uma cópia de CSS do plugin? page.suds-webp-<impressão>.css (1.9.2+) ou page.suds-webp.css (até a 1.9.1)
+function suds_planner_webp_eh_copia_css($rel) {
+    return strpos($rel, '..') === false && (bool) preg_match('/\.suds-webp(?:-[0-9a-f]{12})?\.css$/', $rel);
+}
+
+// as cópias de CSS que o site já serviu e ainda estão no disco: a atual de cada CSS, as de antes da 1.9.2 e as guardadas
+function suds_planner_webp_copias_css() {
+    $l = array_merge(array_column(array_filter((array) get_option('suds_planner_webp_css_mapa', []), 'is_array'), 'c'),
+                     (array) get_option('suds_planner_webp_css', []), array_keys(suds_planner_webp_adiadas()));
+    $out = [];
+    foreach ($l as $crel) {
+        $crel = (string) $crel;
+        if (suds_planner_webp_eh_copia_css($crel) && is_file(suds_planner_webp_base() . $crel)) { $out[$crel] = true; }
+    }
+    return array_keys($out);
+}
+
+/**
+ * Os .webp que algum CSS já servido usa (rel do .webp => true), lidos nas próprias cópias do disco: a cópia que um deles
+ * usa não é apagada na hora ao reverter (fica na carência).
+ */
+function suds_planner_webp_no_css($de_novo = false) {
+    static $usados = null;
+    if ($usados !== null && !$de_novo) { return $usados; }
+    $usados = [];
+    $re = suds_planner_webp_re('(?:jpe?g|png)\.webp');
+    foreach (suds_planner_webp_copias_css() as $crel) {
+        $css = file_get_contents(suds_planner_webp_base() . $crel); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- arquivo local em uploads/
+        if (!is_string($css) || !preg_match_all($re, $css, $mm, PREG_SET_ORDER)) { continue; }
+        foreach ($mm as $m) {
+            $rel = suds_planner_webp_rel($m, $m['ext']);
+            if ($rel !== '') { $usados[$rel] = true; }
+        }
+    }
+    return $usados;
+}
+
+/**
+ * Apaga o que venceu a carência: primeiro as cópias de CSS, depois os .webp que nenhuma cópia de CSS ainda no disco usa
+ * (o que ainda é usado espera mais um dia). WP-Cron, e também no começo de cada lote.
+ */
+function suds_planner_webp_limpa_adiadas() {
+    $a = suds_planner_webp_adiadas();
+    if (!$a) { return; }
+    $agora = time();
+    $base = suds_planner_webp_base();
+    foreach ([true, false] as $css) {
+        $usados = $css ? [] : suds_planner_webp_no_css(true);
+        foreach ($a as $rel => $ate) {
+            $rel = (string) $rel;
+            if ($ate > $agora || suds_planner_webp_eh_copia_css($rel) !== $css) { continue; }
+            if (!$css && isset($usados[$rel])) { $a[$rel] = $agora + DAY_IN_SECONDS; continue; }
+            $f = $base . $rel;
+            if (strpos($rel, '..') === false && ($css || preg_match('/\.(jpe?g|png)\.webp$/i', $rel)) && is_file($f)) { wp_delete_file($f); }
+            unset($a[$rel]);
+        }
+        update_option('suds_planner_webp_adiadas', $a, false);
+    }
+    if ($a && !wp_next_scheduled('suds_planner_webp_limpeza')) { wp_schedule_single_event(min($a) + 60, 'suds_planner_webp_limpeza'); }
+}
+add_action('suds_planner_webp_limpeza', 'suds_planner_webp_limpa_adiadas');
 
 /**
  * Situação: convertida (tem cópia), mantida (nenhum WebP ficou menor: usa o original), pendente, erro (falhou duas
@@ -214,7 +379,8 @@ function suds_planner_webp_confere($orig, $webp) {
 
 /**
  * Converte uma imagem: grava o WebP de cada tamanho que ainda não tem, sempre a partir do original. Imagem já
- * convertida não muda (nunca reconverte o que existe). Com $de_novo, uma imagem com erro tenta outra vez.
+ * convertida não muda (nunca reconverte o que existe). Com $de_novo, uma imagem com erro tenta outra vez (e o tamanho
+ * que ficou no original por falta de WebP sem perda, ou por um .webp de outro conversor que já saiu, também).
  */
 function suds_planner_webp_converter($id, $de_novo = false) {
     $id = (int) $id;
@@ -224,12 +390,22 @@ function suds_planner_webp_converter($id, $de_novo = false) {
     }
     $sit = suds_planner_webp_situacao($id);
     if ($sit === 'erro' && !$de_novo) { return ['id' => $id, 'situacao' => 'erro', 'erro' => (string) (suds_planner_webp_registro($id)['erro'] ?? '')]; }
+    // outra conversão ou reversão desta imagem em andamento: ela termina o trabalho (a fila volta nesta depois)
+    if (!suds_planner_webp_trava($id)) { return ['id' => $id, 'situacao' => $sit, 'erro' => '', 'ocupada' => true]; }
+    try {
+        return suds_planner_webp_converte($id, $mime, $sit, $de_novo);
+    } finally {
+        suds_planner_webp_solta($id);
+    }
+}
+
+function suds_planner_webp_converte($id, $mime, $sit, $de_novo) {
     $arq = get_attached_file($id);
     $meta = wp_get_attachment_metadata($id);
     if (!$arq || !is_file($arq) || !is_array($meta)) {
         // item da biblioteca sem o arquivo no servidor: sai das pendentes (a fila e o botão não ficam presos nele);
         // Converter de novo tenta outra vez
-        update_post_meta($id, '_suds_webp', ['v' => 1, 'fonte' => '', 'em' => time(), 'itens' => [], 'falhas' => 2, 'erro' => 'o arquivo não está no servidor']);
+        update_post_meta($id, '_suds_webp', ['v' => 2, 'fonte' => '', 'em' => time(), 'itens' => [], 'falhas' => 2, 'erro' => 'o arquivo não está no servidor']);
         update_post_meta($id, '_suds_webp_ok', 'erro');
         return ['id' => $id, 'situacao' => 'erro', 'erro' => 'o arquivo não está no servidor'];
     }
@@ -237,25 +413,48 @@ function suds_planner_webp_converter($id, $de_novo = false) {
     $reg = suds_planner_webp_registro($id);
     $fonte = suds_planner_webp_fonte_assinatura($arq);
     $itens = (isset($reg['itens']) && is_array($reg['itens'])) ? $reg['itens'] : [];
+    $reservas = (isset($reg['reservas']) && is_array($reg['reservas'])) ? $reg['reservas'] : [];
     if ($reg && ($reg['fonte'] ?? '') !== $fonte) {
         // o original mudou (editado no WordPress, recomprimido por outro plugin): as cópias dele saem do disco antes,
         // para o site nunca mostrar a imagem velha, e tudo é refeito a partir do original novo
-        foreach (array_keys($itens) as $rel) { suds_planner_webp_apaga_copia($rel); }
+        foreach (array_keys($itens + $reservas) as $rel) {
+            if (suds_planner_webp_propria($rel, $reg)) { suds_planner_webp_tira_copia($rel); }
+        }
         $itens = [];
     }
     $faltam = [];
+    $outros = [];
     foreach ($alvos as $rel => $a) {
         $it = $itens[$rel] ?? null;
-        if (is_array($it) && ((int) $it['webp'] === 0 || is_file($a['arquivo']))) { continue; }     // já feito: não refaz
-        $faltam[$rel] = $a;
+        $tem = is_file($a['arquivo']);
+        if (is_array($it)) {
+            $m = (string) ($it['motivo'] ?? '');
+            $refaz = $de_novo && ($m === 'sem_perda' || ($m === 'outro' && !$tem));
+            if (!$refaz && ((int) $it['webp'] === 0 || $tem)) { continue; }     // já feito: não refaz
+        }
+        if ($tem && !suds_planner_webp_propria($rel, $reg)) {
+            // um .webp que o SUDS não gravou (outro conversor, de antes): nunca é sobrescrito nem apagado; esse
+            // tamanho fica no original
+            $itens[$rel] = ['orig' => (int) filesize($a['orig']), 'webp' => 0, 'motivo' => 'outro'];
+            $outros[] = wp_basename($a['arquivo']);
+            continue;
+        }
+        $faltam[$rel] = $a + ['substituir' => $tem];
     }
-    if (!$faltam && in_array($sit, ['convertida', 'mantida'], true)) {
+    if (!$faltam && !$outros && in_array($sit, ['convertida', 'mantida'], true)) {
         return ['id' => $id, 'situacao' => $sit, 'convertidos' => 0, 'ja' => true, 'erro' => ''];
     }
-    foreach (array_diff_key($itens, $alvos) as $rel => $it) { suds_planner_webp_apaga_copia($rel); }   // tamanho que a imagem não tem mais
+    // tamanho que a imagem não tem mais (e reserva de uma conversão que parou no meio)
+    foreach (array_keys(array_diff_key($itens + $reservas, $alvos)) as $rel) {
+        if (suds_planner_webp_propria($rel, $reg)) { suds_planner_webp_tira_copia($rel); }
+    }
     $erros = [];
     if ($faltam) {
         if (suds_planner_webp_suporte() === '') { return ['id' => $id, 'situacao' => $sit, 'erro' => 'o servidor do site não grava WebP']; }
+        // reserva antes de gravar: se a conversão parar no meio (tempo, memória), o .webp que ela deixou segue sendo do
+        // SUDS (refeito ou apagado depois), e não confundido com o de outro conversor
+        update_post_meta($id, '_suds_webp', ['v' => 2, 'fonte' => $fonte, 'em' => time(), 'itens' => array_intersect_key($itens, $alvos),
+            'falhas' => (int) ($reg['falhas'] ?? 0), 'erro' => (string) ($reg['erro'] ?? ''), 'reservas' => array_fill_keys(array_keys($faltam), time())]);
         $ed = suds_planner_webp_editor($id, $arq, $meta);
         if (is_wp_error($ed)) {
             $erros[] = $ed->get_error_message();
@@ -265,18 +464,24 @@ function suds_planner_webp_converter($id, $de_novo = false) {
             $sem_perda = $mime === 'image/png' && (!method_exists($ed, 'suds_cores') || $ed->suds_cores() < 4000);
             $q = suds_planner_webp_cfg()['qualidade'];
             $res = $ed->suds_webp(array_values($faltam), $q, $sem_perda);
+            // tamanhos que ficam no original sem ser erro: maior que a fonte (ou o WordPress não acha a medida), sem WebP
+            // sem perda no servidor, .webp de outro conversor que apareceu no meio
+            $fica = ['suds_webp_maior' => 'fonte', 'error_getting_dimensions' => 'fonte', 'suds_webp_sem_perda' => 'sem_perda', 'suds_webp_outro' => 'outro'];
+            $novos = [];
             foreach ($faltam as $rel => $a) {
                 $r = $res[$a['arquivo']] ?? new WP_Error('suds_webp', 'sem resultado');
                 $o = (int) filesize($a['orig']);
                 $motivo = '';
+                $modo = $sem_perda ? 'sem_perda' : $q;     // o que foi gravado (sem perda conferido no arquivo, no editor)
                 if (is_wp_error($r)) {
-                    // tamanho que não sai da fonte (maior que ela, ou o WordPress não acha a medida): fica no original
-                    if (!in_array($r->get_error_code(), ['suds_webp_maior', 'error_getting_dimensions'], true)) {
+                    $motivo = $fica[$r->get_error_code()] ?? '';
+                    if ($motivo === '') {
                         $erros[] = wp_basename($a['orig']) . ': ' . $r->get_error_message();
                         continue;
                     }
+                    if ($motivo === 'outro') { $outros[] = wp_basename($a['arquivo']); }
                     $r = 0;
-                    $motivo = 'fonte';
+                    $modo = '';                             // nada gravado
                 } elseif (!suds_planner_webp_confere($a['orig'], $a['arquivo'])) {
                     // a cópia não mostra a mesma imagem do arquivo que ela substituiria (tamanho antigo depois de um
                     // corte, miniatura recortada à mão por outro plugin): esse tamanho fica no original
@@ -288,12 +493,15 @@ function suds_planner_webp_converter($id, $de_novo = false) {
                     $r = 0;
                     $motivo = 'maior';
                 }
-                $itens[$rel] = ['orig' => $o, 'webp' => (int) $r, 'q' => $sem_perda ? 'sem_perda' : $q] + ($motivo ? ['motivo' => $motivo] : []);
+                $itens[$rel] = ['orig' => $o, 'webp' => (int) $r] + ($modo !== '' ? ['q' => $modo] : [])
+                             + ($r > 0 ? ['h' => (string) md5_file($a['arquivo'])] : []) + ($motivo ? ['motivo' => $motivo] : []);
+                if ($r > 0) { $novos[] = $rel . '.webp'; }
             }
+            suds_planner_webp_desadia($novos);           // gravada de novo durante a carência: volta a ser servida
         }
     }
     $falhas = $erros ? (int) ($reg['falhas'] ?? 0) + 1 : 0;
-    $reg = ['v' => 1, 'fonte' => $fonte, 'em' => time(), 'itens' => array_intersect_key($itens, $alvos), 'falhas' => $falhas,
+    $reg = ['v' => 2, 'fonte' => $fonte, 'em' => time(), 'itens' => array_intersect_key($itens, $alvos), 'falhas' => $falhas,
             'erro' => $erros ? implode('; ', array_slice($erros, 0, 3)) : ''];
     update_post_meta($id, '_suds_webp', $reg);
     $o = $w = 0;
@@ -311,28 +519,55 @@ function suds_planner_webp_converter($id, $de_novo = false) {
         update_post_meta($id, '_suds_webp_ok', $tem ? 'convertida' : 'mantida');
     }
     return ['id' => $id, 'situacao' => suds_planner_webp_situacao($id), 'convertidos' => count($faltam) - count($erros),
-            'orig' => $o, 'webp' => $w, 'erro' => $reg['erro']];
+            'orig' => $o, 'webp' => $w, 'erro' => $reg['erro']] + ($outros ? ['outros' => $outros] : []);
 }
 
-// só apaga o que o plugin gravou (foto.jpg.webp, nunca o original)
-function suds_planner_webp_apaga_copia($rel) {
+/**
+ * Tira do site uma cópia que é do SUDS (conferir antes com suds_planner_webp_propria): apaga o foto.jpg.webp, nunca o
+ * original. Se um CSS já servido usa a cópia, ela fica no disco pela carência (não é mais servida) e sai depois.
+ */
+function suds_planner_webp_tira_copia($rel) {
     $f = suds_planner_webp_base() . $rel . '.webp';
-    if (strpos($rel, '..') === false && preg_match('/\.(jpe?g|png)\.webp$/i', $f) && is_file($f)) { wp_delete_file($f); }
+    if (strpos($rel, '..') !== false || !preg_match('/\.(jpe?g|png)\.webp$/i', $f) || !is_file($f)) { return; }
+    if (isset(suds_planner_webp_no_css()[$rel . '.webp'])) {
+        suds_planner_webp_adia([$rel . '.webp']);
+        return;
+    }
+    wp_delete_file($f);
 }
 
-// reverter: apaga as cópias da imagem e o registro; o site volta a usar o original
-function suds_planner_webp_reverter($id) {
+/**
+ * Reverter: tira as cópias que são do SUDS e apaga o registro; o site volta a usar o original. Um .webp ao lado que não
+ * é comprovadamente dele (outro conversor, registro perdido) fica intacto e volta em preservados. $forcar: imagem
+ * apagada da biblioteca (não espera a trava).
+ */
+function suds_planner_webp_reverter($id, $forcar = false) {
     $id = (int) $id;
-    $reg = suds_planner_webp_registro($id);
-    $rels = array_keys((array) ($reg['itens'] ?? []));
-    $arq = get_attached_file($id);
-    $meta = wp_get_attachment_metadata($id);
-    if ($arq && is_array($meta)) { $rels = array_merge($rels, array_keys(suds_planner_webp_alvos($arq, $meta))); }
-    foreach (array_unique($rels) as $rel) { suds_planner_webp_apaga_copia($rel); }
-    delete_post_meta($id, '_suds_webp');
-    delete_post_meta($id, '_suds_webp_ok');
-    delete_post_meta($id, '_suds_webp_bytes');
-    return ['id' => $id, 'situacao' => suds_planner_webp_situacao($id)];
+    $trava = suds_planner_webp_trava($id);
+    if (!$trava && !$forcar) {
+        return ['id' => $id, 'situacao' => suds_planner_webp_situacao($id), 'erro' => 'a imagem está sendo convertida agora: tente de novo em instantes'];
+    }
+    try {
+        $reg = suds_planner_webp_registro($id);
+        $rels = array_keys((array) ($reg['itens'] ?? []) + (array) ($reg['reservas'] ?? []));
+        $arq = get_attached_file($id);
+        $meta = wp_get_attachment_metadata($id);
+        if ($arq && is_array($meta)) { $rels = array_merge($rels, array_keys(suds_planner_webp_alvos($arq, $meta))); }
+        $preservados = [];
+        foreach (array_unique($rels) as $rel) {
+            if (suds_planner_webp_propria($rel, $reg)) {
+                suds_planner_webp_tira_copia($rel);
+            } elseif (strpos($rel, '..') === false && is_file(suds_planner_webp_base() . $rel . '.webp')) {
+                $preservados[] = wp_basename($rel) . '.webp';
+            }
+        }
+        delete_post_meta($id, '_suds_webp');
+        delete_post_meta($id, '_suds_webp_ok');
+        delete_post_meta($id, '_suds_webp_bytes');
+    } finally {
+        if ($trava) { suds_planner_webp_solta($id); }
+    }
+    return ['id' => $id, 'situacao' => suds_planner_webp_situacao($id)] + ($preservados ? ['preservados' => $preservados] : []);
 }
 
 // ---------- listas e totais ----------
@@ -376,7 +611,13 @@ function suds_planner_webp_item($id) {
     $meta = is_array($meta) ? $meta : [];
     $reg = suds_planner_webp_registro($id);
     $url = (string) wp_get_attachment_url($id);
-    $tem =function ($abs) { return $abs && is_file($abs . '.webp'); };
+    $fora = suds_planner_webp_adiadas();
+    $base = suds_planner_webp_base();
+    $tem = function ($abs) use ($fora, $base) {     // tem cópia servida (a guardada na carência não conta)
+        if (!$abs || !is_file($abs . '.webp')) { return false; }
+        $f = wp_normalize_path($abs) . '.webp';
+        return strpos($f, $base . '/') !== 0 || !isset($fora[substr($f, strlen($base))]);
+    };
     $mini = wp_get_attachment_image_src($id, 'medium');
     $mini_url = $mini ? (string) $mini[0] : $url;
     $mini_abs = '';
@@ -387,8 +628,18 @@ function suds_planner_webp_item($id) {
         $o += (int) $it['orig'];
         $w += (int) $it['webp'] ?: (int) $it['orig'];
     }
+    // a qualidade é a das cópias que existem; o motivo, o de um tamanho que ficou no original (outro conversor primeiro)
     $q = '';
-    foreach ((array) ($reg['itens'] ?? []) as $it) { $q = (string) ($it['q'] ?? ''); }
+    $motivo = '';
+    foreach ((array) ($reg['itens'] ?? []) as $rel => $it) {
+        if ((int) ($it['webp'] ?? 0) > 0) {
+            $q = (string) ($it['q'] ?? '');
+            // registro de antes da 1.9.2: o GD sem IMG_WEBP_LOSSLESS gravava com perda em 90 e marcava sem perda
+            if ($q === 'sem_perda' && empty($it['h']) && suds_planner_webp_modo($base . $rel . '.webp') === 'com_perda') { $q = '90'; }
+        } elseif (!empty($it['motivo']) && $motivo !== 'outro') {
+            $motivo = (string) $it['motivo'];
+        }
+    }
     $bytes = $arq && is_file($arq) ? (int) filesize($arq) : 0;
     return ['id' => (int) $id, 'titulo' => get_the_title($id), 'arquivo' => $arq ? wp_basename($arq) : '', 'tipo' => get_post_mime_type($id),
             'largura' => (int) ($meta['width'] ?? 0), 'altura' => (int) ($meta['height'] ?? 0),
@@ -397,7 +648,7 @@ function suds_planner_webp_item($id) {
             'bytes' => $bytes, 'bytes_webp' => $tem($arq) ? (int) filesize($arq . '.webp') : 0,
             'tamanhos' => $arq ? count(suds_planner_webp_alvos($arq, $meta)) : 0, 'total_antes' => $o, 'total_depois' => $w,
             'economia' => $o > 0 ? round(100 * ($o - $w) / $o, 1) : 0, 'situacao' => suds_planner_webp_situacao($id),
-            'qualidade' => $q, 'em' => !empty($reg['em']) ? gmdate('c', (int) $reg['em']) : '', 'erro' => (string) ($reg['erro'] ?? '')];
+            'qualidade' => $q, 'motivo' => $motivo, 'em' => !empty($reg['em']) ? gmdate('c', (int) $reg['em']) : '', 'erro' => (string) ($reg['erro'] ?? '')];
 }
 
 // ---------- em lote (tela, REST e fila) ----------
@@ -412,6 +663,7 @@ function suds_planner_webp_prazo($segundos) {
  */
 function suds_planner_webp_lote(array $ids, $segundos, $de_novo = false) {
     $ate = suds_planner_webp_prazo($segundos);
+    suds_planner_webp_limpa_adiadas();           // o que venceu a carência (o WP-Cron também faz)
     $lista = $ids ?: suds_planner_webp_consulta('pendentes', 1, 40)->posts;
     $feitas = [];
     foreach ($lista as $id) {
@@ -424,6 +676,7 @@ function suds_planner_webp_lote(array $ids, $segundos, $de_novo = false) {
 
 function suds_planner_webp_reverte_lote(array $ids, $segundos) {
     $ate = suds_planner_webp_prazo($segundos);
+    suds_planner_webp_limpa_adiadas();
     $lista = $ids ?: suds_planner_webp_consulta('com_copia', 1, 200)->posts;
     $feitas = [];
     foreach ($lista as $id) {
@@ -434,14 +687,12 @@ function suds_planner_webp_reverte_lote(array $ids, $segundos) {
     return $feitas;
 }
 
-// cópias dos CSS (uploads/.../x.suds-webp.css) gravadas pelo plugin
-function suds_planner_webp_apaga_css() {
-    $lista = get_option('suds_planner_webp_css', []);
-    foreach ((array) $lista as $rel) {
-        $f = suds_planner_webp_base() . $rel;
-        if (strpos($rel, '..') === false && substr($f, -14) === '.suds-webp.css' && is_file($f)) { wp_delete_file($f); }
-    }
+// todas revertidas: as cópias dos CSS (uploads/.../x.suds-webp-<impressão>.css) saem do site, mas ficam no disco pela
+// carência: o HTML velho em cache (CDN, navegador) ainda pede a cópia, e sem ela a página ficaria sem estilo
+function suds_planner_webp_tira_css() {
+    suds_planner_webp_adia(suds_planner_webp_copias_css());
     delete_option('suds_planner_webp_css');
+    delete_option('suds_planner_webp_css_mapa');
 }
 
 // o cache de página guardou o HTML com os endereços antigos: limpa o dos plugins de cache conhecidos
@@ -503,7 +754,7 @@ add_action('suds_planner_webp_fila', function () {
 });
 
 add_action('delete_attachment', function ($id) {
-    if (get_post_meta($id, '_suds_webp', true)) { suds_planner_webp_reverter($id); }
+    if (get_post_meta($id, '_suds_webp', true)) { suds_planner_webp_reverter($id, true); }
 });
 
 // ---------- no site: os endereços das imagens passam para o .webp ----------
@@ -541,36 +792,66 @@ function suds_planner_webp_rel($m, $ext) {
     return strpos($rel, '..') === false ? $rel : '';
 }
 
-// imagem com cópia: o endereço ganha .webp no fim (foto.jpg → foto.jpg.webp); sem cópia (ou mantida), fica
+// imagem com cópia: o endereço ganha .webp no fim (foto.jpg → foto.jpg.webp); sem cópia (ou mantida, ou guardada na
+// carência depois de revertida), fica
 function suds_planner_webp_troca_img($m) {
-    static $tem = [];
+    static $tem = [], $fora = null;
     $rel = suds_planner_webp_rel($m, $m['ext']);
     if ($rel === '') { return $m[0]; }
-    if (!isset($tem[$rel])) { $tem[$rel] = is_file(suds_planner_webp_base() . $rel . '.webp'); }
+    if ($fora === null) { $fora = suds_planner_webp_adiadas(); }
+    if (!isset($tem[$rel])) { $tem[$rel] = !isset($fora[$rel . '.webp']) && is_file(suds_planner_webp_base() . $rel . '.webp'); }
     return $tem[$rel] ? $m[0] . '.webp' : $m[0];
 }
 
-// CSS em uploads/ (o Elementor grava o de cada página): troca pela cópia com os endereços das imagens trocados
+/**
+ * CSS em uploads/ (o Elementor grava o de cada página): troca pela cópia com os endereços das imagens trocados. O nome
+ * da cópia leva a impressão do conteúdo (page.suds-webp-<12 hex>.css): converter ou reverter uma imagem que o CSS usa,
+ * ou o construtor regravar o CSS, dá outro nome, então a página nova pede outro endereço e navegador e CDN nunca usam a
+ * cópia velha (o ?ver= do construtor não muda nesses casos). Mesmo conteúdo, mesmo nome. A cópia anterior não é
+ * apagada: fica pela carência para quem ainda tem o HTML antigo em cache (e os .webp que ela usa também, ver
+ * suds_planner_webp_tira_copia). A cópia é gravada inteira (temporário + rename) e nunca muda depois de servida.
+ */
 function suds_planner_webp_troca_css($m) {
     $rel = suds_planner_webp_rel($m, 'css');
-    if ($rel === '' || substr($rel, -14) === '.suds-webp.css') { return $m[0]; }
-    $abs = suds_planner_webp_base() . $rel;
+    if ($rel === '' || suds_planner_webp_eh_copia_css($rel)) { return $m[0]; }
+    $base = suds_planner_webp_base();
+    $abs = $base . $rel;
     if (!is_file($abs)) { return $m[0]; }
-    $copia = substr($abs, 0, -4) . '.suds-webp.css';
+    // mapa: CSS => c (a cópia atual), m (o mudou da conversão quando ela foi feita) e f (data e tamanho do CSS de
+    // origem). Refaz quando a conversão mudou, o construtor regravou o CSS ou a cópia sumiu
+    $mapa = get_option('suds_planner_webp_css_mapa', []);
+    $mapa = is_array($mapa) ? $mapa : [];
+    $e = is_array($mapa[$rel] ?? null) ? $mapa[$rel] : [];
+    $crel = (string) ($e['c'] ?? '');
     $mudou = suds_planner_webp_cfg()['mudou'];
-    if (!is_file($copia) || filemtime($copia) < max((int) filemtime($abs), $mudou)) {
+    $fonte = (int) filemtime($abs) . '|' . (int) filesize($abs);
+    if ($crel === '' || !suds_planner_webp_eh_copia_css($crel) || !is_file($base . $crel) || (int) ($e['m'] ?? -1) !== $mudou || (string) ($e['f'] ?? '') !== $fonte) {
         $css = file_get_contents($abs); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- arquivo local em uploads/
         if (!is_string($css)) { return $m[0]; }
         $novo = preg_replace_callback(suds_planner_webp_re('jpe?g|png'), 'suds_planner_webp_troca_img', $css);
-        if (!is_string($novo) || file_put_contents($copia, $novo) === false) { return $m[0]; } // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- copia local em uploads/, apagada ao reverter
-        $lista = (array) get_option('suds_planner_webp_css', []);
-        $crel = substr($rel, 0, -4) . '.suds-webp.css';
-        if (!in_array($crel, $lista, true) && count($lista) < 5000) {
-            $lista[] = $crel;
-            update_option('suds_planner_webp_css', $lista, false);
+        if (!is_string($novo)) { return $m[0]; }
+        $nrel = substr($rel, 0, -4) . '.suds-webp-' . substr(md5($novo), 0, 12) . '.css';
+        $nabs = $base . $nrel;
+        if (!is_file($nabs)) {                   // a mesma cópia já no disco: não regrava (nunca muda depois de servida)
+            $tmp = $nabs . '.' . substr(md5(uniqid('', true)), 0, 8) . '.tmp';
+            if (file_put_contents($tmp, $novo) === false || !@rename($tmp, $nabs)) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.rename_rename -- copia local em uploads/, apagada depois da carencia
+                if (is_file($tmp)) { wp_delete_file($tmp); }
+                return $m[0];
+            }
         }
+        if ($crel !== $nrel) {
+            // a cópia anterior (ou a de antes da 1.9.2, page.suds-webp.css) fica para o HTML velho em cache
+            $velha = $crel !== '' ? $crel : substr($rel, 0, -4) . '.suds-webp.css';
+            if (is_file($base . $velha)) { suds_planner_webp_adia([$velha]); }
+            suds_planner_webp_desadia([$nrel]);
+        }
+        if (isset($mapa[$rel]) || count($mapa) < 5000) {
+            $mapa[$rel] = ['c' => $nrel, 'm' => $mudou, 'f' => $fonte];
+            update_option('suds_planner_webp_css_mapa', $mapa);
+        }
+        $crel = $nrel;
     }
-    return substr($m[0], 0, -4) . '.suds-webp.css';
+    return substr($m[0], 0, -4) . substr($crel, strlen($rel) - 4);
 }
 
 function suds_planner_webp_html($html) {
@@ -682,7 +963,7 @@ function suds_planner_webp_rest_reverter(WP_REST_Request $req) {
     if ($todas && $restantes === 0) {
         // nada mais convertido: o site para de trocar endereços (a próxima conversão liga de novo)
         suds_planner_webp_cfg_grava(['ativo' => false, 'mudou' => time()]);
-        suds_planner_webp_apaga_css();
+        suds_planner_webp_tira_css();
     }
     if ($feitas || ($todas && $restantes === 0)) { suds_planner_webp_limpa_cache(); }
     return ['feitas' => $feitas, 'restantes' => $restantes, 'resumo' => suds_planner_webp_resumo()];
@@ -708,8 +989,9 @@ function suds_planner_webp_tela() {
     ?>
     <div class="wrap" id="suds-webp"><h1>Imagens em WebP</h1>
       <p class="description">Cada JPG ou PNG ganha uma cópia em WebP, mais leve, e o site passa a mostrar a cópia. O arquivo original fica
-        intacto como backup: Reverter apaga a cópia e o site volta ao original na hora. A cópia sai sempre do original (nunca de outra
-        cópia) e o que já foi convertido não é convertido de novo.</p>
+        intacto como backup: Reverter apaga a cópia e o site volta ao original na hora (a cópia que um CSS já servido usa fica 7 dias no
+        disco, para quem ainda tem a página antiga em cache). A cópia sai sempre do original (nunca de outra cópia), o que já foi
+        convertido não é convertido de novo e um WebP de outro conversor nunca é trocado nem apagado.</p>
       <div id="suds-webp-app"><p>Carregando…</p></div></div>
     <?php
 }

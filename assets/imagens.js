@@ -6,6 +6,9 @@
   var estado = { situacao: 'todas', pagina: 1, busca: '', resumo: null, ocupado: false, parar: false };
   var nf0 = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
   var nf1 = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
+  // por que um tamanho ficou no original (item.motivo, plugin 1.9.2+)
+  var MOTIVO = { outro: 'Já havia um WebP de outro conversor: o SUDS não troca nem apaga esse arquivo',
+                 sem_perda: 'O servidor só grava WebP com perda (sem perda a partir do PHP 8.1): o PNG fica como está' };
   var SIT = { convertida: ['Convertida', 'ok'], mantida: ['Original mantido', 'cinza'], pendente: ['Pendente', 'amarelo'],
     erro: ['Erro', 'erro'], nao: ['Não converte', 'cinza'] };
 
@@ -137,7 +140,7 @@
       el('td', {}, tam(it.bytes) + (it.bytes_webp ? ' → ' + tam(it.bytes_webp) : ''), el('br'),
         el('span', { classe: 'sw-sub', texto: it.total_antes ? 'todos os tamanhos: ' + tam(antes) + ' → ' + tam(it.total_depois) : '' })),
       el('td', { texto: it.economia > 0 ? '−' + nf1.format(it.economia) + '%' : '—' }),
-      el('td', {}, el('span', { classe: 'sw-sit sw-' + s[1], title: it.erro || (it.situacao === 'mantida' ? 'O WebP não ficou menor: o site segue com o original' : ''), texto: s[0] }),
+      el('td', {}, el('span', { classe: 'sw-sit sw-' + s[1], title: it.erro || (it.situacao === 'mantida' ? MOTIVO[it.motivo] || 'O WebP não ficou menor: o site segue com o original' : ''), texto: s[0] }),
         it.qualidade ? el('span', { classe: 'sw-sub', texto: ' ' + (it.qualidade === 'sem_perda' ? 'sem perda' : 'qualidade ' + it.qualidade) }) : null),
       acoes);
   }

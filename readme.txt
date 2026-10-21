@@ -4,7 +4,7 @@ Tags: seo, schema, security, webp, sitemap
 Requires at least: 5.7
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.9.1
+Stable tag: 1.9.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -24,7 +24,7 @@ SUDS Planner is the content planning tool of the SUDS agency. This plugin connec
 * **Focus keyword from the Planner**: SUDS Planner reads and sets the focus keyword of each page (its keyword pool) with the site token. While Rank Math or SEOPress is active, it uses their own focus keyword field.
 * **WebP images**: turns the JPG and PNG images of the media library into WebP copies and shows the copies on the site in place of the originals (image tags, srcset, inline backgrounds and the CSS files that page builders such as Elementor save in uploads). Every copy is made from the original upload, resized for each image size, and never from another copy or a resized JPEG, so there is no added quality loss; an image that was already converted is not converted again. Photos use lossy WebP (quality 86 by default, adjustable: as faithful to the original as the JPEG that WordPress creates, and lighter), and so do PNG images that are photos (thousands of colors); logos, graphics with text and screenshots in PNG use lossless WebP, and a size stays on the original whenever its WebP is not smaller. The original files are never changed or moved, and the database is not changed: reverting deletes the copies and the site shows the originals again at once (known page caches are cleared). The screen in Media → WebP (SUDS) lists each image with the original and the WebP side by side, with Convert and Revert buttons; SUDS Planner can do the same with the site token. After the first conversion, new uploads are converted automatically. The conversion runs on the site's own server (Imagick or GD with WebP), with no external service. It stays off while EWWW Image Optimizer, ShortPixel, Imagify, WebP Express, Converter for Media, Optimole or another plugin that serves WebP is active.
 
-* **Light security against SEO spam hacks**: comments, pingbacks and trackbacks are turned off by default (existing comments are kept in the database and come back when comments are allowed again; WooCommerce product reviews follow the store settings); failed logins are limited per IP (5 in 15 minutes lock that IP for 30 minutes); XML-RPC is turned off (kept with Jetpack); the user list is hidden from visitors (?author=N, /wp/v2/users and the users sitemap); the dashboard file editor is turned off; PHP is blocked in the uploads folder (an .htaccess block, Apache and LiteSpeed); basic security headers and no WordPress version in the page. While another security plugin (All-In-One Security, Wordfence, Solid Security, Sucuri, Defender, Shield and others) is active, these entry protections stay with it. Every option can be turned off in Settings → SUDS Planner, and none deletes anything.
+* **Light security against SEO spam hacks**: comments, pingbacks and trackbacks are turned off by default (existing comments are kept in the database and come back when comments are allowed again; WooCommerce product reviews follow the store settings); failed logins are limited per IP (5 in 15 minutes lock that IP for 30 minutes); XML-RPC is turned off (kept with Jetpack); the user list is hidden from visitors (?author=N, /wp/v2/users and the users sitemap); the dashboard file editor is turned off; PHP is blocked in the uploads folder (an .htaccess block, Apache and LiteSpeed); basic security headers and no WordPress version in the page. Each protection is handed over to another security plugin only when that plugin is active and its own settings confirm it does the same job (for example login limits in Wordfence, All-In-One Security or Solid Security); otherwise the plugin keeps it on, and XML-RPC stays available while Jetpack needs it. Settings → SUDS Planner shows which protections are handed over and which could not be confirmed, and the REST route used by SUDS Planner reports the state of each one. Every option can be turned off in Settings → SUDS Planner, and none deletes anything.
 * **Automatic updates**: turns on WordPress's own automatic updates for plugins (as soon as a new version is out) and for themes (a set number of days after a new version, 7 by default). Both can be turned off.
 * **Daily security check**: once a day (WP-Cron, in steps of up to 20 seconds) it compares the WordPress core files and the files of plugins from WordPress.org with the official checksums, and looks for PHP files that should not be there (inside wp-admin, wp-includes, plugins, the uploads folder and the site root), malicious code patterns in themes and in plugins without official checksums, plugins hidden from the Plugins screen, mu-plugins and drop-ins, .htaccess rules that redirect only search engine bots, auto_prepend_file, new administrators, posts and options with hidden links, obfuscated scripts or spam terms, many posts published at once, stray HTML pages and backups in the site root, and updates stuck for days. It only reports; it never changes or deletes files. The results are in Settings → SUDS Planner, with a "Check now" button.
 * **Spam-free forms without a captcha**: a hidden field, a minimum time on the page and typical spam content (many links, links in HTML, text almost entirely in Cyrillic or Chinese/Japanese) block spam in Elementor Pro, Contact Form 7, WPForms, Gravity Forms, Fluent Forms and Forminator forms, and in comments when they are allowed. A blocked submission does not send the `formulario_enviado` event to Google Analytics, so conversions stay clean.
@@ -58,6 +58,24 @@ Only to whoever has the link with the article's secret code, and only for that a
 No. Scheduled publishing is done by SUDS Planner through the WordPress REST API, using the application password of the user configured there.
 
 == Changelog ==
+
+= 1.9.2 =
+* SEO: a password-protected post no longer puts anything from its text in the page head. Its meta description, social descriptions, excerpt and custom-field variables, and the product, service or location schema all stay out. The head is the same for every visitor, with or without the password, so no page cache can serve the unlocked version.
+* SEO: canonical URLs keep their percent-encoding (/a%C3%A7%C3%A3o/ was saved as /ao/). Only http and https are accepted.
+* SEO: title and description templates keep their variables when saved (%category% and %date% were being cut to "tegory%" and "te%").
+* SEO: robots settings inherited from Rank Math and SEOPress keep nosnippet, noarchive, noimageindex and the max-snippet, max-image-preview and max-video-preview limits from the post, the post type or the whole site. A restriction is no longer replaced by unlimited previews.
+* Sitemap: posts whose canonical points to another URL, and posts whose address redirects, are left out. A post marked "Index" inside a post type that is noindex by default is included, and the same goes for terms.
+* Breadcrumb schema is left out when the trail has a single item, such as on the home page.
+* Redirects: the automatic 301 on a site installed in a subfolder no longer repeats the folder (/blog/blog/new). Existing automatic redirects are fixed once on update.
+* Redirects imported from SEOPress keep regex mode with capture groups, login status, query-parameter handling and 410/451 without a destination. Category and term redirects are now imported too. Rules that cannot be imported are listed in the Redirects box instead of being dropped silently.
+* Security: protections are decided one by one. A security plugin that is merely installed, or active without the matching feature turned on, no longer switches off all the plugin's protections.
+* Security check: the plugin's own main file is checked too. In uploads/.htaccess only the plugin's own block is set aside, and other rules are checked. The All-In-One Security folder in uploads only accepts its own firewall files.
+* Security check: links and redirects are compared by host name, so look-alike domains such as site.com.attacker.example count as external.
+* Security check: each step keeps its place file by file and stops on time, and downloads never wait longer than the time left. Two checks cannot run at once. The result tells finished, incomplete or error apart, and lists what could not be examined (missing official checksums, unreadable folders, very large files) instead of skipping it silently.
+* WebP: the CSS copies of page builders get a new file name whenever their content changes, so a revert or a new conversion never leaves a cached page pointing to a deleted image. Replaced copies and the images they use are kept for 7 days before being removed.
+* WebP: a PNG is only marked lossless when the WebP file really is lossless. On servers without lossless support (GD on PHP before 8.1) the PNG is kept as it is.
+* WebP: WebP files left by another converter are never overwritten or deleted, and revert only removes copies the plugin made itself.
+* Draft review: highlighted passages are found across bold text and links, inside the article rather than the menu, and a passage that cannot be found is reported instead of highlighting the wrong text.
 
 = 1.9.1 =
 * Security check: no false alarms for empty index.php files that plugins put in their uploads folders, for .htaccess files that turn PHP off (WPForms), for the firewall files of All-In-One Security, and for large libraries such as phpseclib.
@@ -132,6 +150,9 @@ No. Scheduled publishing is done by SUDS Planner through the WordPress REST API,
 * Public draft preview, review bar and client comments mirrored in the editor.
 
 == Upgrade Notice ==
+
+= 1.9.2 =
+Fixes from an external audit: password-protected posts no longer expose their text in the page head, SEO templates and canonical URLs are saved intact, the security check has fewer blind spots and stops on time, and WebP reverts never break cached pages.
 
 = 1.9 =
 Comments are turned off by default. Existing comments are kept and come back when you tick "Allow comments" in Settings → SUDS Planner.

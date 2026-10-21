@@ -249,7 +249,7 @@ add_action('save_post', function () { delete_transient('suds_planner_unidades_id
 add_action('deleted_post', function () { delete_transient('suds_planner_unidades_ids'); });
 
 add_filter('suds_planner_seo_grafo', function ($g, $o, $org) {
-    if (is_singular() && $o instanceof WP_Post) {
+    if (is_singular() && $o instanceof WP_Post && !suds_planner_seo_fechado($o)) {     // página com senha: sem os dados da unidade
         $n = suds_planner_unidade_no($o, $org);
         if ($n) {
             foreach ($g as $i => $x) {
