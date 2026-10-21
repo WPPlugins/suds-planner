@@ -1,14 +1,14 @@
 === SUDS Planner ===
 Contributors: sudsmedia
-Tags: seo, schema, sitemap, webp, ai crawlers
+Tags: seo, schema, security, webp, sitemap
 Requires at least: 5.7
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.8.1
+Stable tag: 1.9
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-SEO that takes over from Rank Math or SEOPress, WebP images with the originals kept, and draft preview and review for SUDS Planner.
+SEO that takes over from Rank Math or SEOPress, light security against SEO spam hacks, WebP images, and draft review for SUDS Planner.
 
 == Description ==
 
@@ -24,6 +24,11 @@ SUDS Planner is the content planning tool of the SUDS agency. This plugin connec
 * **Focus keyword from the Planner**: SUDS Planner reads and sets the focus keyword of each page (its keyword pool) with the site token. While Rank Math or SEOPress is active, it uses their own focus keyword field.
 * **WebP images**: turns the JPG and PNG images of the media library into WebP copies and shows the copies on the site in place of the originals (image tags, srcset, inline backgrounds and the CSS files that page builders such as Elementor save in uploads). Every copy is made from the original upload, resized for each image size, and never from another copy or a resized JPEG, so there is no added quality loss; an image that was already converted is not converted again. Photos use lossy WebP (quality 86 by default, adjustable: as faithful to the original as the JPEG that WordPress creates, and lighter), and so do PNG images that are photos (thousands of colors); logos, graphics with text and screenshots in PNG use lossless WebP, and a size stays on the original whenever its WebP is not smaller. The original files are never changed or moved, and the database is not changed: reverting deletes the copies and the site shows the originals again at once (known page caches are cleared). The screen in Media → WebP (SUDS) lists each image with the original and the WebP side by side, with Convert and Revert buttons; SUDS Planner can do the same with the site token. After the first conversion, new uploads are converted automatically. The conversion runs on the site's own server (Imagick or GD with WebP), with no external service. It stays off while EWWW Image Optimizer, ShortPixel, Imagify, WebP Express, Converter for Media, Optimole or another plugin that serves WebP is active.
 
+* **Light security against SEO spam hacks**: comments, pingbacks and trackbacks are turned off by default (existing comments are kept in the database and come back when comments are allowed again; WooCommerce product reviews follow the store settings); failed logins are limited per IP (5 in 15 minutes lock that IP for 30 minutes); XML-RPC is turned off (kept with Jetpack); the user list is hidden from visitors (?author=N, /wp/v2/users and the users sitemap); the dashboard file editor is turned off; PHP is blocked in the uploads folder (an .htaccess block, Apache and LiteSpeed); basic security headers and no WordPress version in the page. While another security plugin (All-In-One Security, Wordfence, Solid Security, Sucuri, Defender, Shield and others) is active, these entry protections stay with it. Every option can be turned off in Settings → SUDS Planner, and none deletes anything.
+* **Automatic updates**: turns on WordPress's own automatic updates for plugins (as soon as a new version is out) and for themes (a set number of days after a new version, 7 by default). Both can be turned off.
+* **Daily security check**: once a day (WP-Cron, in steps of up to 20 seconds) it compares the WordPress core files and the files of plugins from WordPress.org with the official checksums, and looks for PHP files that should not be there (inside wp-admin, wp-includes, plugins, the uploads folder and the site root), malicious code patterns in themes and in plugins without official checksums, plugins hidden from the Plugins screen, mu-plugins and drop-ins, .htaccess rules that redirect only search engine bots, auto_prepend_file, new administrators, posts and options with hidden links, obfuscated scripts or spam terms, many posts published at once, stray HTML pages and backups in the site root, and updates stuck for days. It only reports; it never changes or deletes files. The results are in Settings → SUDS Planner, with a "Check now" button.
+* **Spam-free forms without a captcha**: a hidden field, a minimum time on the page and typical spam content (many links, links in HTML, text almost entirely in Cyrillic or Chinese/Japanese) block spam in Elementor Pro, Contact Form 7, WPForms, Gravity Forms, Fluent Forms and Forminator forms, and in comments when they are allowed. A blocked submission does not send the `formulario_enviado` event to Google Analytics, so conversions stay clean.
+
 * **Public draft preview**: a link with a secret code shows that specific unpublished article (draft, pending or scheduled) to anyone who has the link, with the site's normal layout (Elementor included), without logging in.
 * **Review bar**: on that preview, the client selects a passage of the text and comments on it, approves the article or requests changes. Everything goes to the post in the Planner.
 * **Comments in the editor**: the client's comments are stored with the article (meta box "Client comments (SUDS Planner)"), visible to whoever edits the text.
@@ -34,7 +39,7 @@ The plugin does not change content and does not publish anything on its own: sch
 
 = External service =
 
-The review bar is shown only on a draft preview opened with the client's link (the preview code plus, at the end of the address, `#suds_review=...`). It sends the reader's comments and decisions to the SUDS Planner address configured in the plugin (https://planner.suds.com.br). The AI crawler counts stay on the site and are read only by SUDS Planner with the site token. The form event goes only to the Google Analytics the site already uses; it sends nothing that visitors typed. The plugin loads the Google Analytics tag (googletagmanager.com) only when the site owner sets a GA4 ID in the settings or the SEO plugin used before (Rank Math or SEOPress) was inserting it, and never when Site Kit, MonsterInsights, ExactMetrics or GTM4WP is active: Google's privacy policy is at https://policies.google.com/privacy. Terms: https://suds.com.br.
+The review bar is shown only on a draft preview opened with the client's link (the preview code plus, at the end of the address, `#suds_review=...`). It sends the reader's comments and decisions to the SUDS Planner address configured in the plugin (https://planner.suds.com.br). The AI crawler counts stay on the site and are read only by SUDS Planner with the site token. The form event goes only to the Google Analytics the site already uses; it sends nothing that visitors typed. The plugin loads the Google Analytics tag (googletagmanager.com) only when the site owner sets a GA4 ID in the settings or the SEO plugin used before (Rank Math or SEOPress) was inserting it, and never when Site Kit, MonsterInsights, ExactMetrics or GTM4WP is active: Google's privacy policy is at https://policies.google.com/privacy. The daily security check downloads the official checksums of the WordPress version and of each installed plugin from WordPress.org (api.wordpress.org and downloads.wordpress.org), sending only the version numbers and plugin slugs. Terms: https://suds.com.br.
 
 == Installation ==
 
@@ -53,6 +58,13 @@ Only to whoever has the link with the article's secret code, and only for that a
 No. Scheduled publishing is done by SUDS Planner through the WordPress REST API, using the application password of the user configured there.
 
 == Changelog ==
+
+= 1.9 =
+* Security: comments turned off by default (existing ones kept), failed logins limited per IP, XML-RPC off, user list hidden from visitors, dashboard file editor off, PHP blocked in uploads, basic security headers. The entry protections stay off while another security plugin is active.
+* Automatic updates for plugins (at once) and themes (after 7 days by default).
+* Daily security check against the traces of SEO spam hacks, with a "Check now" button, and a notice in the dashboard when something serious shows up.
+* Form spam blocked without a captcha in Elementor Pro, Contact Form 7, WPForms, Gravity Forms, Fluent Forms and Forminator; blocked submissions do not count as Google Analytics conversions.
+* REST route suds/v1/seguranca for SUDS Planner (site token).
 
 = 1.8.1 =
 * Local business per post type: the country comes from a new "Country field" of the post (name or ISO code, e.g. Argentina or AR), then from the calling code of its phone (+54, +595, +598...), then from the fixed country of the post type, and finally from the company's country in the settings (BR when empty). A business abroad no longer shows up as Brazilian.
@@ -114,3 +126,8 @@ No. Scheduled publishing is done by SUDS Planner through the WordPress REST API,
 
 = 1.0 =
 * Public draft preview, review bar and client comments mirrored in the editor.
+
+== Upgrade Notice ==
+
+= 1.9 =
+Comments are turned off by default. Existing comments are kept and come back when you tick "Allow comments" in Settings → SUDS Planner.

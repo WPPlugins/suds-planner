@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: SUDS Planner
- * Description: SEO do site (título, descrição, schema, sitemap e redirecionamentos, herdando o que o Rank Math ou o SEOPress deixaram), imagens em WebP com o original guardado, unidades como negócio local, schema por tipo de post (produto, serviço, negócio local), prévia pública de rascunhos com a barra de revisão da SUDS, contagem das visitas dos robôs das IAs e evento de formulário enviado para o Google Analytics. Usado pelo SUDS Planner.
- * Version: 1.8.1
+ * Description: SEO do site (título, descrição, schema, sitemap e redirecionamentos, herdando o que o Rank Math ou o SEOPress deixaram), segurança leve contra SEO hack e spam (comentários desligados, login limitado, conferência diária dos arquivos, formulários sem spam), imagens em WebP com o original guardado, unidades como negócio local, schema por tipo de post (produto, serviço, negócio local), prévia pública de rascunhos com a barra de revisão da SUDS, contagem das visitas dos robôs das IAs e evento de formulário enviado para o Google Analytics. Usado pelo SUDS Planner.
+ * Version: 1.9
  * Author: SUDS
  * Author URI: https://suds.com.br
  * License: GPLv2 or later
@@ -48,14 +48,19 @@
  *   página, com os dados dos campos do ACF e das taxonomias do tipo, e a lista dos posts na página do tipo; sem escolha,
  *   o que o Rank Math ou o SEOPress davam ao tipo. 1.8.1: o país do negócio local vem do campo do post ou do código do
  *   telefone (+54...) antes do país fixo do tipo.
+ * - Segurança (includes/seguranca.php, 1.9): comentários desligados por padrão, login limitado por IP, XML-RPC e lista
+ *   de usuários fechados, editor de arquivos desligado, PHP bloqueado em uploads, plugins atualizados sozinhos;
+ *   conferência diária dos arquivos e do banco contra o rastro do SEO hack (seguranca-conferencia.php) e spam barrado
+ *   nos formulários sem captcha (formularios.php). REST /wp-json/suds/v1/seguranca (token) para o Planner.
  */
 if (!defined('ABSPATH')) { exit; }
 
-define('SUDS_PLANNER_VERSION', '1.8.1');
+define('SUDS_PLANNER_VERSION', '1.9');
 define('SUDS_PLANNER_FILE', __FILE__);
 require_once __DIR__ . '/includes/seo.php';
 require_once __DIR__ . '/includes/imagens.php';
 require_once __DIR__ . '/includes/unidades.php';
+require_once __DIR__ . '/includes/seguranca.php';
 
 // ---------- configuração: o token e o endereço do Planner ----------
 add_action('admin_menu', function () {
@@ -91,8 +96,10 @@ function suds_planner_settings_page() {
           <p class="description">Elementor, Contact Form 7, WPForms, Gravity Forms, Fluent Forms e Forminator. É a conversão de formulário do relatório da SUDS.</p></td></tr>
           <tr><th scope="row">Imagens em WebP</th><td><a href="<?php echo esc_url(admin_url('upload.php?page=suds-planner-webp')); ?>">Mídia → WebP (SUDS)</a>
           <p class="description">Converte as imagens em WebP, guarda o original e reverte quando quiser.</p></td></tr></table>
+        <?php suds_planner_seg_config_html(); ?>
         <?php suds_planner_seo_config_html(); ?>
         <?php submit_button(); ?></form>
+      <?php suds_planner_seg_relatorio_html(); ?>
       <?php suds_planner_seo_redir_html(); ?>
       <p>Plugin versão <?php echo esc_html(SUDS_PLANNER_VERSION); ?>.</p></div>
     <?php
