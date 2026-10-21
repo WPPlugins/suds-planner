@@ -4,7 +4,7 @@ Tags: seo, schema, sitemap, webp, ai crawlers
 Requires at least: 5.7
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.8
+Stable tag: 1.8.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -53,6 +53,14 @@ Only to whoever has the link with the article's secret code, and only for that a
 No. Scheduled publishing is done by SUDS Planner through the WordPress REST API, using the application password of the user configured there.
 
 == Changelog ==
+
+= 1.8.1 =
+* Local business per post type: the country comes from a new "Country field" of the post (name or ISO code, e.g. Argentina or AR), then from the calling code of its phone (+54, +595, +598...), then from the fixed country of the post type, and finally from the company's country in the settings (BR when empty). A business abroad no longer shows up as Brazilian.
+* Locations: new Country field in the Location box, with the same fallbacks (phone calling code, then the company's country).
+* Phones are formatted as Brazilian numbers (+55-DD-NUMBER) only for businesses in Brazil; a phone with another calling code (+54 343 490-1971) or of a business abroad stays as written.
+* Product and service: new "Price currency" setting per post type (ISO code such as BRL, USD or EUR; BRL when empty). Prices are read in both formats (1.234,56 and 1,234.56), and a price with only a thousands separator (R$ 1.234) is no longer read as 1.23.
+* Settings screen examples are generic, not tied to a client.
+* Locations: a page with Rank Math's plain Service schema (a specialty or service page, with no address) is no longer taken as a location, so it no longer gets a local business node nor shows up in the organization's locations. Subtypes such as ProfessionalService still count.
 
 = 1.8 =
 * Schema per post type, in Settings → SUDS Planner: none (web page only), Product, Service, LocalBusiness (with a subtype), Article, BlogPosting or NewsArticle. By default, the one Rank Math (default rich snippet of the post type) or SEOPress PRO (automatic schema for the post type) used; without them, posts stay BlogPosting and other types web page only.

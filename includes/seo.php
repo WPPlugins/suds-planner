@@ -663,13 +663,14 @@ function suds_planner_seo_schemas() {
 function suds_planner_seo_tipo_campos() {
     return [
         'schema'         => ['schema', '', 'Schema', '', ''],
-        'nome'           => ['nome', '', 'Nome', '%title%', 'Com as variáveis do título: %title%, %customfield(campo)%... Ex.: Banda pré-curada %title%. Vazio no post, o título.'],
+        'nome'           => ['nome', '', 'Nome', '%title%', 'Com as variáveis do título: %title%, %customfield(campo)%... Ex.: Curso de %title%. Vazio no post, o título.'],
         'descricao'      => ['campo', '', 'Campo da descrição', '', 'Vazio (ou vazio no post): a descrição SEO da página.'],
         'imagens'        => ['campos', '', 'Campos das imagens', '', 'imagem_* vale imagem_1 a imagem_10. A imagem destacada vem primeiro.'],
         'ativo'          => ['campo', '', 'Campo que liga o schema', '', 'Desmarcado ou 0 no post: o post sai só como página.'],
         'categoria'      => ['tax', '', 'Categoria (taxonomia)', '', ''],
         'categoria_fixa' => ['texto', '', 'Categoria quando o post não tem termo', '', ''],
         'preco'          => ['campo', '', 'Campo do preço', '', 'Sem preço, o schema sai sem oferta (offers).'],
+        'moeda'          => ['texto', '', 'Moeda do preço', 'BRL', 'Sigla de 3 letras (BRL, USD, EUR...). Vazio: BRL.'],
         'marca'          => ['texto', '', 'Marca', '', 'Do produto ou do serviço oferecido pelo negócio local. Vazio: o nome da empresa.'],
         'codigo'         => ['campo', 'produto', 'Campo do código', '', 'Vira o modelo (model); vazio no post, o título.'],
         'repetidor'      => ['campo', 'produto', 'Repetidor do ACF', '', 'Cada linha vira uma propriedade: o rótulo, o valor de um subcampo e os outros subcampos na descrição.'],
@@ -680,7 +681,8 @@ function suds_planner_seo_tipo_campos() {
         'cidade'         => ['campo', 'local', 'Campo da cidade', '', 'Também vira a área atendida.'],
         'estado'         => ['campo', 'local', 'Campo do estado', '', ''],
         'cep'            => ['campo', 'local', 'Campo do CEP', '', ''],
-        'pais'           => ['texto', 'local', 'País', 'BR', ''],
+        'pais'           => ['texto', 'local', 'País', 'BR', 'Quando o post não tem o país no campo abaixo nem um telefone de fora (+54, +595...). Vazio: o país da empresa, mais acima nesta tela.'],
+        'pais_campo'     => ['campo', 'local', 'Campo do país', '', 'Nome ou sigla (Argentina, AR). Vazio no post: o do código do telefone ou o país acima.'],
         'telefone'       => ['campos', 'local', 'Campos do telefone', '', 'O primeiro preenchido (ex.: telefone, whatsapp).'],
         'email'          => ['campo', 'local', 'Campo do e-mail', '', ''],
         'perfis'         => ['campos', 'local', 'Campos dos perfis (sameAs)', '', 'Site, Instagram...'],
@@ -689,9 +691,9 @@ function suds_planner_seo_tipo_campos() {
         'lng'            => ['campo', 'local', 'Campo da longitude', '', ''],
         'logo'           => ['campo', 'local', 'Campo do logo', '', 'Também é a imagem quando não há outra.'],
         'horarios'       => ['campo', 'local', 'Campo do horário', '', 'Texto, uma linha por faixa: "Segunda a sexta: 8h às 18h", "Sábado: 8h às 12h".'],
-        'rede'           => ['texto', 'local', 'Rede da empresa (memberOf)', '', 'Ex.: Rede Credenciada MOREFLEX. Vira um programa da empresa do site.'],
-        'servico'        => ['texto', 'local', 'Serviço oferecido (makesOffer)', '', 'Ex.: Recapagem de pneus com bandas pré-curadas MOREFLEX.'],
-        'servico_tipo'   => ['texto', 'local', 'Tipo do serviço oferecido', '', 'Ex.: Reforma de pneus.'],
+        'rede'           => ['texto', 'local', 'Rede da empresa (memberOf)', '', 'Ex.: Rede de revendedores autorizados. Vira um programa da empresa do site.'],
+        'servico'        => ['texto', 'local', 'Serviço oferecido (makesOffer)', '', 'Ex.: Instalação e manutenção dos produtos da marca.'],
+        'servico_tipo'   => ['texto', 'local', 'Tipo do serviço oferecido', '', 'Ex.: Manutenção.'],
         'lista'          => ['check', '', 'Lista na página do tipo', '', 'Na página de arquivo do tipo (ou na página com o mesmo endereço), uma lista (ItemList) com os posts.'],
     ];
 }
@@ -789,10 +791,17 @@ function suds_planner_seo_nomes_campos($s) {
     }
     return array_values(array_unique($out));
 }
-// preço de um campo ("R$ 1.234,56", "1234.56") com ponto e duas casas; '' = sem preço
+// preço de um campo ("R$ 1.234,56", "1234.56", "US$ 1,234.56", "1.234") com ponto e duas casas; '' = sem preço. Com
+// vírgula e ponto, o último separa os centavos; só pontos (ou só vírgulas) seguidos de 3 dígitos separam os milhares
 function suds_planner_seo_preco($v) {
-    $s = preg_replace('/[^0-9,.]/', '', suds_planner_seo_campo_txt($v));
-    if (strpos($s, ',') !== false) { $s = str_replace(',', '.', str_replace('.', '', $s)); }
+    $s = trim(preg_replace('/[^0-9,.]/', '', suds_planner_seo_campo_txt($v)), '.,');
+    $dec = strpos($s, ',') !== false && strpos($s, '.') !== false ? (strrpos($s, ',') > strrpos($s, '.') ? ',' : '.') : '';
+    if ($dec === '') {
+        $sep = strpos($s, ',') !== false ? ',' : '.';
+        $dec = preg_match('/^\d{1,3}(' . preg_quote($sep, '/') . '\d{3})+$/', $s) ? '' : $sep;
+        if ($dec === '') { $s = str_replace($sep, '', $s); }
+    }
+    if ($dec !== '') { $s = str_replace([$dec === ',' ? '.' : ',', $dec], ['', '.'], $s); }
     $n = (float) $s;
     return $n > 0 ? number_format($n, 2, '.', '') : '';
 }
@@ -869,14 +878,44 @@ function suds_planner_seo_props_repetidor($id, $tipo) {
     return $out;
 }
 
-// telefone brasileiro como +55-DD-NÚMERO (com DDD, com ou sem 55 e 0 na frente); outro formato fica como veio
-function suds_planner_seo_telefone($v) {
+// telefone brasileiro como +55-DD-NÚMERO (com DDD, com ou sem 55 e 0 na frente); o de negócio de outro país, o escrito
+// com outro código (+54, +595...) e outro formato ficam como vieram
+function suds_planner_seo_telefone($v, $pais = 'BR') {
     $t = suds_planner_seo_campo_txt($v);
+    if ($pais !== 'BR' || (preg_match('/\+\s*\d/', $t) && !preg_match('/\+\s*55/', $t))) { return $t; }
     $d = preg_replace('/\D+/', '', $t);
     if (preg_match('/^0[3589]00/', $d)) { return $t; }       // 0800, 0300...
     if (strlen($d) > 11 && strpos($d, '55') === 0) { $d = substr($d, 2); }
     if ((strlen($d) === 11 || strlen($d) === 12) && $d[0] === '0') { $d = substr($d, 1); }
     return (strlen($d) === 10 || strlen($d) === 11) ? '+55-' . substr($d, 0, 2) . '-' . substr($d, 2) : $t;
+}
+// o país (sigla ISO de 2 letras) pelo código do telefone escrito com +: "(+54 343) 490-1971" → AR; sem + ou código
+// que não está na lista: vazio
+function suds_planner_seo_pais_do_telefone($t) {
+    if (!preg_match('/\+\s*(\d{1,3})/', (string) $t, $m)) { return ''; }
+    $codigos = ['55' => 'BR', '54' => 'AR', '595' => 'PY', '598' => 'UY', '56' => 'CL', '591' => 'BO', '51' => 'PE',
+                '57' => 'CO', '58' => 'VE', '593' => 'EC', '597' => 'SR', '592' => 'GY', '52' => 'MX', '1' => 'US',
+                '351' => 'PT', '34' => 'ES', '39' => 'IT', '33' => 'FR', '49' => 'DE', '44' => 'GB', '244' => 'AO', '258' => 'MZ'];
+    for ($n = 3; $n >= 1; $n--) {
+        $c = substr($m[1], 0, $n);
+        if (strlen($c) === $n && isset($codigos[$c])) { return $codigos[$c]; }
+    }
+    return '';
+}
+// o país como sigla ISO: "BR", "ar" ou o nome ("Argentina", "Paraguai"...); nome que não está na lista fica como veio
+function suds_planner_seo_pais($v) {
+    $v = trim((string) $v);
+    if (preg_match('/^[A-Za-z]{2}$/', $v)) { return strtoupper($v); }
+    $nomes = ['brasil' => 'BR', 'brazil' => 'BR', 'argentina' => 'AR', 'paraguai' => 'PY', 'paraguay' => 'PY',
+              'uruguai' => 'UY', 'uruguay' => 'UY', 'chile' => 'CL', 'bolivia' => 'BO', 'peru' => 'PE', 'colombia' => 'CO',
+              'venezuela' => 'VE', 'equador' => 'EC', 'ecuador' => 'EC', 'mexico' => 'MX', 'portugal' => 'PT',
+              'espanha' => 'ES', 'espana' => 'ES', 'estados unidos' => 'US', 'eua' => 'US', 'angola' => 'AO', 'mocambique' => 'MZ'];
+    $k = strtolower(remove_accents($v));
+    return $nomes[$k] ?? $v;
+}
+// o país de quem não diz outro: o da empresa em Configurações → SUDS Planner (ou herdado do plugin antigo), senão BR
+function suds_planner_seo_pais_padrao() {
+    return suds_planner_seo_um(suds_planner_seo_pais(suds_planner_seo_get('org_pais')), 'BR');
 }
 // "Segunda a sexta: 8h às 18h" (uma faixa por linha; "Sábado: 8h às 12h e 13h30 às 17h") → OpeningHoursSpecification.
 // Linha fechada ou que não se entende fica de fora
@@ -1000,12 +1039,17 @@ function suds_planner_seo_item($st, $o, $url, $desc, $img) {
         foreach (suds_planner_seo_nomes_campos($cfg('endereco')) as $c) { $rua[] = suds_planner_seo_campo_txt(suds_planner_seo_campo($o->ID, $c)); }
         $end = array_filter(['streetAddress' => implode(', ', array_filter($rua, 'strlen')), 'addressLocality' => $cidade,
                              'addressRegion' => suds_planner_seo_campo_txt($campo('estado')), 'postalCode' => suds_planner_seo_campo_txt($campo('cep'))], 'strlen');
-        if ($end) { $e['address'] = array_merge(['@type' => 'PostalAddress'], $end, ['addressCountry' => suds_planner_seo_um($cfg('pais'), 'BR')]); }
-        if ($cidade !== '') { $e['areaServed'] = ['@type' => 'City', 'name' => $cidade]; }
+        $tel = '';
         foreach (suds_planner_seo_nomes_campos($cfg('telefone')) as $c) {
-            $tel = suds_planner_seo_telefone(suds_planner_seo_campo($o->ID, $c));
-            if ($tel !== '') { $e['telephone'] = $tel; break; }
+            $tel = suds_planner_seo_campo_txt(suds_planner_seo_campo($o->ID, $c));
+            if ($tel !== '') { break; }
         }
+        // o país: o do campo do post, o do código do telefone (+54...), o fixo do tipo ou o da empresa
+        $pais = suds_planner_seo_um(suds_planner_seo_pais(suds_planner_seo_campo_txt($campo('pais_campo'))),
+                                    suds_planner_seo_pais_do_telefone($tel), suds_planner_seo_pais($cfg('pais')), suds_planner_seo_pais_padrao());
+        if ($end) { $e['address'] = array_merge(['@type' => 'PostalAddress'], $end, ['addressCountry' => $pais]); }
+        if ($cidade !== '') { $e['areaServed'] = ['@type' => 'City', 'name' => $cidade]; }
+        if ($tel !== '') { $e['telephone'] = suds_planner_seo_telefone($tel, $pais); }
         $email = suds_planner_seo_campo_txt($campo('email'));
         if ($email !== '' && is_email($email)) { $e['email'] = $email; }
         if ($logo) { $e['logo'] = $logo[0]; }
@@ -1044,7 +1088,9 @@ function suds_planner_seo_item($st, $o, $url, $desc, $img) {
     }
     $preco = $st === 'LocalBusiness' ? '' : suds_planner_seo_preco($campo('preco'));
     if ($preco !== '') {        // sem preço, sem offers: oferta sem preço é erro no Google
-        $e['offers'] = ['@type' => 'Offer', 'price' => $preco, 'priceCurrency' => 'BRL', 'url' => $url, 'seller' => ['@id' => $org]];
+        $moeda = strtoupper($cfg('moeda'));
+        $e['offers'] = ['@type' => 'Offer', 'price' => $preco, 'priceCurrency' => preg_match('/^[A-Z]{3}$/', $moeda) ? $moeda : 'BRL',
+                        'url' => $url, 'seller' => ['@id' => $org]];
     }
     $e['mainEntityOfPage'] = ['@id' => $url . '#webpage'];
     return $e;

@@ -1,14 +1,13 @@
 <?php
 /**
- * SUDS Planner: unidades (1.7). Pedido do Gustavo em 20/10/2026: "ajuste nosso plugin para atender múltiplas unidades
- * como na Alergo antes de mudar o plugin de SEO da Alergo".
+ * SUDS Planner: unidades (1.7). Empresas com várias unidades (filiais, clínicas, lojas), cada uma com a sua página.
  * - Cada unidade tem a sua página. Nela o schema leva um negócio local (MedicalClinic, Dentist, HairSalon...) com nome,
  *   endereço, telefone, horário, coordenadas, mapa e perfil no Google, ligado à organização do site (parentOrganization);
  *   a página fala dele (about) e, na página inicial, a organização lista as unidades (subOrganization).
  * - Dados: os da caixa "Unidade (SUDS Planner)" na edição da página; campo vazio usa o que o Rank Math PRO guardou no
  *   schema da página (rank_math_schema_*, o tipo de negócio local, com %url%, %seo_title%... resolvidos).
  * - As unidades do Rank Math PRO são um tipo de conteúdo dele (rank_math_locations, "Locations", em /<base>/<unidade>/,
- *   na Alergo /unidades/moema/). Sem o Rank Math PRO, o plugin registra o mesmo tipo, com a mesma base e os mesmos nomes:
+ *   ex.: /unidades/centro/). Sem o Rank Math PRO, o plugin registra o mesmo tipo, com a mesma base e os mesmos nomes:
  *   as páginas não somem e o modelo do Elementor continua valendo. Isso vale sempre que houver unidades salvas e
  *   ninguém mais registrar o tipo; o resto (schema, caixa) só com o SEO do plugin ligado.
  */
@@ -72,8 +71,10 @@ add_action('init', function () {
 }, 30);
 
 // ---------- os dados de uma unidade ----------
+// tipo de negócio local; o Service puro (o schema de serviço do Rank Math nas páginas de especialidade) não é unidade,
+// os subtipos ProfessionalService, LegalService... são
 function suds_planner_unidade_tipo_ok($t) {
-    return is_string($t) && preg_match('/^[A-Za-z]{3,40}$/', $t) && (isset(SUDS_PLANNER_UNIDADE_TIPOS[$t]) || preg_match('/(Business|Clinic|Store|Service|Salon|Spa|Dentist|Physician|Pharmacy|Restaurant|Gym|Repair|Agent|Shop)$/', $t));
+    return is_string($t) && $t !== 'Service' && preg_match('/^[A-Za-z]{3,40}$/', $t) && (isset(SUDS_PLANNER_UNIDADE_TIPOS[$t]) || preg_match('/(Business|Clinic|Store|Service|Salon|Spa|Dentist|Physician|Pharmacy|Restaurant|Gym|Repair|Agent|Shop)$/', $t));
 }
 
 function suds_planner_unidade_var($s, $post) {
@@ -208,7 +209,8 @@ function suds_planner_unidade_no($post, $org) {
         if (($d[$k] ?? '') !== '') { $n[$s] = $d[$k]; }
     }
     $end = array_filter(['streetAddress' => $d['rua'] ?? '', 'addressLocality' => $d['cidade'] ?? '', 'addressRegion' => $d['estado'] ?? '',
-                         'postalCode' => $d['cep'] ?? '', 'addressCountry' => ($d['pais'] ?? '') !== '' ? $d['pais'] : (($d['rua'] ?? '') !== '' ? 'BR' : '')]);
+                         'postalCode' => $d['cep'] ?? '', 'addressCountry' => ($d['pais'] ?? '') !== '' ? suds_planner_seo_pais($d['pais'])
+                             : (($d['rua'] ?? '') !== '' ? suds_planner_seo_um(suds_planner_seo_pais_do_telefone($d['tel'] ?? ''), suds_planner_seo_pais_padrao()) : '')]);
     if ($end) { $n['address'] = ['@type' => 'PostalAddress'] + $end; }
     if (is_numeric($d['lat'] ?? '') && is_numeric($d['lng'] ?? '')) {
         $n['geo'] = ['@type' => 'GeoCoordinates', 'latitude' => (float) $d['lat'], 'longitude' => (float) $d['lng']];
@@ -305,7 +307,7 @@ function suds_planner_unidade_caixa($post) {
     <table class="form-table" role="presentation">
     <?php
     $campos = ['nome' => 'Nome da unidade', 'rua' => 'Endereço (rua, número e bairro)', 'cidade' => 'Cidade', 'estado' => 'Estado', 'cep' => 'CEP',
-               'tel' => 'Telefone', 'email' => 'E-mail', 'lat' => 'Latitude', 'lng' => 'Longitude', 'mapa' => 'Link do mapa (Google Maps)',
+               'pais' => 'País (ex.: BR ou Argentina; vazio: o do telefone com + ou o da empresa)', 'tel' => 'Telefone', 'email' => 'E-mail', 'lat' => 'Latitude', 'lng' => 'Longitude', 'mapa' => 'Link do mapa (Google Maps)',
                'perfil' => 'Perfil no Google e outros (um endereço por linha)', 'preco' => 'Faixa de preço (ex.: $$)', 'horas' => 'Horário (uma linha por faixa)'];
     foreach ($campos as $k => $l) {
         echo '<tr><th scope="row"><label for="suds_unidade_' . esc_attr($k) . '">' . esc_html($l) . '</label></th><td>';
@@ -327,7 +329,7 @@ add_action('save_post', function ($id) {
     $d = [];
     $d['ativo'] = in_array($in['ativo'] ?? '', ['1', '0'], true) ? $in['ativo'] : '';
     $d['tipo'] = suds_planner_unidade_tipo_ok($in['tipo'] ?? '') ? $in['tipo'] : '';
-    foreach (['nome', 'rua', 'cidade', 'estado', 'cep', 'tel', 'preco'] as $k) { $d[$k] = sanitize_text_field((string) ($in[$k] ?? '')); }
+    foreach (['nome', 'rua', 'cidade', 'estado', 'cep', 'pais', 'tel', 'preco'] as $k) { $d[$k] = sanitize_text_field((string) ($in[$k] ?? '')); }
     $d['email'] = is_email((string) ($in['email'] ?? '')) ? sanitize_email((string) $in['email']) : '';
     foreach (['lat', 'lng'] as $k) {
         $x = str_replace(',', '.', trim(sanitize_text_field((string) ($in[$k] ?? ''))));
