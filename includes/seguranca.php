@@ -544,7 +544,9 @@ function suds_planner_seg_estado() {
             'atualizacoes_pendentes' => suds_planner_seg_pendentes(),
             // 1.9.2: só campos novos (o Planner 1.9.1 ignora)
             'protecoes_estado' => suds_planner_seg_protecoes_estado(), 'outros_plugins_de_seguranca' => suds_planner_seg_outros_ativos(),
-            'situacao' => $s['situacao'], 'andamento' => $s['andamento'], 'nao_examinado' => array_values((array) $r['nao_examinado'])];
+            'situacao' => $s['situacao'], 'andamento' => $s['andamento'], 'nao_examinado' => array_values((array) $r['nao_examinado']),
+            // 1.10.2: os conferidos que o Planner mandou (ele compara com os dele e manda de novo se mudou)
+            'conferidos' => suds_planner_seg_conferidos_lista()];
 }
 
 // ---------- REST suds/v1/seguranca (token do Planner, ou administrador logado) ----------
@@ -574,6 +576,15 @@ add_action('rest_api_init', function () {
             if ($mudar) { suds_planner_seg_cfg_grava($mudar); }
             return ['ok' => true, 'config' => suds_planner_seg_cfg(), 'protecoes' => suds_planner_seg_protecoes(),
                     'protecoes_estado' => suds_planner_seg_protecoes_estado()];
+        }]);
+    // 1.10.2: os achados que a agência conferiu no Planner (lista inteira: troca a guardada). Só com o token: é decisão
+    // da agência, não do administrador do site
+    register_rest_route('suds/v1', '/seguranca/conferidos', ['methods' => 'POST', 'permission_callback' => 'suds_planner_check_token',
+        'callback' => function (WP_REST_Request $req) {
+            $lista = $req->get_param('conferidos');
+            if (!is_array($lista)) { return new WP_Error('suds_conferidos', 'mande conferidos: [{id, marca, em, nota}]', ['status' => 400]); }
+            suds_planner_seg_conferidos_grava($lista);
+            return ['ok' => true, 'conferidos' => suds_planner_seg_conferidos_lista(), 'graves_abertos' => suds_planner_seg_graves_abertos()];
         }]);
 });
 

@@ -2,7 +2,7 @@
 /**
  * Plugin Name: SUDS Planner
  * Description: SEO do site (título, descrição, schema, sitemap e redirecionamentos, herdando o que o Rank Math ou o SEOPress deixaram), segurança leve contra SEO hack e spam (comentários desligados, login limitado, conferência diária dos arquivos, formulários sem spam), imagens em WebP com o original guardado, unidades como negócio local, schema por tipo de post (produto, serviço, negócio local), prévia pública de rascunhos com a barra de revisão da SUDS, contagem das visitas dos robôs das IAs e evento de formulário enviado para o Google Analytics. Usado pelo SUDS Planner.
- * Version: 1.10.1
+ * Version: 1.10.2
  * Author: SUDS
  * Author URI: https://suds.com.br
  * License: GPLv2 or later
@@ -55,10 +55,12 @@
  *   de usuários fechados, editor de arquivos desligado, PHP bloqueado em uploads, plugins atualizados sozinhos;
  *   conferência diária dos arquivos e do banco contra o rastro do SEO hack (seguranca-conferencia.php) e spam barrado
  *   nos formulários sem captcha (formularios.php). REST /wp-json/suds/v1/seguranca (token) para o Planner.
+ *   1.10.2: o achado grave que a agência conferiu no Planner (REST /wp-json/suds/v1/seguranca/conferidos, token) sai do
+ *   aviso vermelho do painel enquanto o arquivo for o mesmo e fica na tabela como "conferido pela agência", com a nota.
  */
 if (!defined('ABSPATH')) { exit; }
 
-define('SUDS_PLANNER_VERSION', '1.10.1');
+define('SUDS_PLANNER_VERSION', '1.10.2');
 define('SUDS_PLANNER_FILE', __FILE__);
 require_once __DIR__ . '/includes/seo.php';
 require_once __DIR__ . '/includes/imagens.php';

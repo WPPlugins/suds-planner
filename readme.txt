@@ -4,7 +4,7 @@ Tags: seo, schema, security, webp, sitemap
 Requires at least: 5.7
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.10.1
+Stable tag: 1.10.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -26,7 +26,7 @@ SUDS Planner is the content planning tool of the SUDS agency. This plugin connec
 
 * **Light security against SEO spam hacks**: comments, pingbacks and trackbacks are turned off by default (existing comments are kept in the database and come back when comments are allowed again; WooCommerce product reviews follow the store settings); failed logins are limited per IP (5 in 15 minutes lock that IP for 30 minutes); XML-RPC is turned off (kept with Jetpack); the user list is hidden from visitors (?author=N, /wp/v2/users and the users sitemap); the dashboard file editor is turned off; PHP is blocked in the uploads folder (an .htaccess block, Apache and LiteSpeed); basic security headers and no WordPress version in the page. Each protection is handed over to another security plugin only when that plugin is active and its own settings confirm it does the same job (for example login limits in Wordfence, All-In-One Security or Solid Security); otherwise the plugin keeps it on, and XML-RPC stays available while Jetpack needs it. Settings → SUDS Planner shows which protections are handed over and which could not be confirmed, and the REST route used by SUDS Planner reports the state of each one. Every option can be turned off in Settings → SUDS Planner, and none deletes anything.
 * **Automatic updates**: turns on WordPress's own automatic updates for plugins (as soon as a new version is out) and for themes (a set number of days after a new version, 7 by default). Both can be turned off.
-* **Daily security check**: once a day (WP-Cron, in steps of up to 20 seconds) it compares the WordPress core files and the files of plugins from WordPress.org with the official checksums, and looks for PHP files that should not be there (inside wp-admin, wp-includes, plugins, the uploads folder and the site root), malicious code patterns in themes and in plugins without official checksums, plugins hidden from the Plugins screen, mu-plugins and drop-ins, .htaccess rules that redirect only search engine bots, auto_prepend_file, new administrators, posts and options with hidden links, obfuscated scripts or spam terms (up to 300 suspicious posts, plus the 200 newest, and 300 options per check; the check says how many it did not read), many posts published at once, stray HTML pages and backups in the site root, and updates stuck for days. It only reports; it never changes or deletes files. The results are in Settings → SUDS Planner, with a "Check now" button.
+* **Daily security check**: once a day (WP-Cron, in steps of up to 20 seconds) it compares the WordPress core files and the files of plugins from WordPress.org with the official checksums, and looks for PHP files that should not be there (inside wp-admin, wp-includes, plugins, the uploads folder and the site root), malicious code patterns in themes and in plugins without official checksums, plugins hidden from the Plugins screen, mu-plugins and drop-ins, .htaccess rules that redirect only search engine bots, auto_prepend_file, new administrators, posts and options with hidden links, obfuscated scripts or spam terms (up to 300 suspicious posts, plus the 200 newest, and 300 options per check; the check says how many it did not read), many posts published at once, stray HTML pages and backups in the site root, and updates stuck for days. It only reports; it never changes or deletes files. The results are in Settings → SUDS Planner, with a "Check now" button. A finding that the agency checked in SUDS Planner and marked as reviewed (sent by the Planner with the site token) stays in the list as "reviewed by the agency", with the agency's note, and no longer counts in the dashboard notice while the file stays the same (same size and modification date); if the file changes, it counts again.
 * **Spam-free forms without a captcha**: a hidden field, a minimum time on the page and typical spam content (many links, links in HTML, text almost entirely in Cyrillic or Chinese/Japanese) block spam in Elementor Pro, Contact Form 7, WPForms, Gravity Forms, Fluent Forms and Forminator forms, and in comments when they are allowed. A blocked submission does not send the `formulario_enviado` event to Google Analytics, so conversions stay clean.
 
 * **Public draft preview**: a link with a secret code shows that specific unpublished article (draft, pending or scheduled) to anyone who has the link, with the site's normal layout (Elementor included), without logging in.
@@ -58,6 +58,9 @@ Only to whoever has the link with the article's secret code, and only for that a
 No. Scheduled publishing is done by SUDS Planner through the WordPress REST API, using the application password of the user configured there.
 
 == Changelog ==
+
+= 1.10.2 =
+* Security check: findings that the agency reviewed in SUDS Planner no longer keep the red "serious items" notice in the dashboard. SUDS Planner sends the list of reviewed findings to the site (new REST route, site token only) when a finding is marked or unmarked and after every check. The finding stays in Settings → SUDS Planner, marked "reviewed by the agency" with the date and note. If the file changes (size or modification date), the finding counts again, and a new serious finding still shows the notice.
 
 = 1.10.1 =
 * Redirects: SEOPress redirects imported by version 1.9.1 are rebuilt from SEOPress on update. Regex rules match again, "logged out only" and the PRO query parameter settings are kept, and 410/451 and "logged in only" redirects that 1.9.1 left out are imported. Each rule stays in its row, with its hit count; a rule turned off by hand stays off, and a duplicate created by a later import is merged into it. Rules whose SEOPress post no longer exists are left as they are.
@@ -163,6 +166,9 @@ No. Scheduled publishing is done by SUDS Planner through the WordPress REST API,
 * Public draft preview, review bar and client comments mirrored in the editor.
 
 == Upgrade Notice ==
+
+= 1.10.2 =
+Findings that the agency reviewed in SUDS Planner no longer keep the red security notice in the dashboard while the file stays the same.
 
 = 1.10.1 =
 Rebuilds SEOPress redirects imported by 1.9.1 (regex rules work again), keeps the sitemap up to date when posts are published, and the security check reports what it could not read.

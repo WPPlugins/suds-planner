@@ -18,19 +18,61 @@
  * (somas fora do ar, arquivo grande demais, pasta sem leitura, limite de arquivos) aparece como "Parte do site não foi
  * conferida" e a situação fica "incompleta"; etapa que parou com erro deixa a situação "erro".
  * O resultado fica em suds_planner_seg_relatorio; a REST suds/v1/seguranca entrega ao Planner e a tela de Configurações
- * mostra.
+ * mostra. 1.10.2: o achado que a agência marcou como conferido no Planner (REST suds/v1/seguranca/conferidos, guardado em
+ * suds_planner_seg_conferidos) sai do aviso vermelho do painel e fica na tabela como "conferido pela agência", com a nota,
+ * enquanto o arquivo for o mesmo (tamanho e data de modificação).
  */
 if (!defined('ABSPATH')) { exit; }
 
 define('SUDS_PLANNER_SEG_PHP', '/\.(php[0-9]?|phtml|phar|pht|phps)$/i');
 define('SUDS_PLANNER_SEG_POR_TIPO', 40);     // achados do mesmo tipo além disso viram um "e mais N"
 define('SUDS_PLANNER_SEG_TRAVA', 'suds_planner_seg_trava');
+define('SUDS_PLANNER_SEG_CONFERIDOS_MAX', 200);   // achados conferidos guardados (o Planner guarda até 200 achados)
 
 function suds_planner_seg_relatorio() {
     $r = get_option('suds_planner_seg_relatorio', []);
     $r = is_array($r) ? $r : [];
     return array_merge(['conferido_em' => 0, 'completo' => false, 'duracao_s' => 0, 'achados' => [], 'administradores' => [],
                         'admins_desde' => [], 'temas' => [], 'resultado' => 'concluida', 'nao_examinado' => [], 'erros' => []], $r);
+}
+
+// ---------- achados conferidos pela agência no Planner (1.10.2) ----------
+// O Planner manda a lista inteira quando a agência marca ou desmarca um achado e a cada conferência; o site só guarda e
+// compara. A marca é a do Planner (site_saude._marca): tamanho|modificado do arquivo, vazia em achado sem arquivo.
+function suds_planner_seg_marca(array $a) {
+    return empty($a['arquivo']) ? '' : (int) ($a['tamanho'] ?? 0) . '|' . (string) ($a['modificado'] ?? '');
+}
+
+function suds_planner_seg_conferidos() {
+    $c = get_option('suds_planner_seg_conferidos', []);
+    return is_array($c) ? $c : [];
+}
+
+// o conferido que vale para o achado (mesmo id e mesma marca): o arquivo mudou, o achado volta a contar
+function suds_planner_seg_conferido(array $a, array $conferidos) {
+    $c = $conferidos[(string) ($a['id'] ?? '')] ?? null;
+    return is_array($c) && (string) ($c['marca'] ?? '') === suds_planner_seg_marca($a) ? $c : null;
+}
+
+// troca a lista guardada pela que o Planner mandou: [{id, marca, em, nota}], até SUDS_PLANNER_SEG_CONFERIDOS_MAX
+function suds_planner_seg_conferidos_grava(array $lista) {
+    $out = [];
+    foreach ($lista as $c) {
+        if (!is_array($c) || !is_string($c['id'] ?? null) || $c['id'] === '') { continue; }
+        if (count($out) >= SUDS_PLANNER_SEG_CONFERIDOS_MAX) { break; }
+        $out[substr($c['id'], 0, 300)] = ['marca' => substr(sanitize_text_field((string) ($c['marca'] ?? '')), 0, 80),
+                                          'em' => substr(sanitize_text_field((string) ($c['em'] ?? '')), 0, 40),
+                                          'nota' => mb_substr(sanitize_text_field((string) ($c['nota'] ?? '')), 0, 300)];
+    }
+    update_option('suds_planner_seg_conferidos', $out, false);
+    return $out;
+}
+
+// para a REST: a lista como o Planner mandou (ele compara e só manda de novo o que mudou)
+function suds_planner_seg_conferidos_lista() {
+    $out = [];
+    foreach (suds_planner_seg_conferidos() as $id => $c) { $out[] = ['id' => (string) $id] + $c; }
+    return $out;
 }
 
 // ---------- WP-Cron: 1x por dia; uma conferência que não terminou continua 1 minuto depois ----------
@@ -1189,10 +1231,14 @@ function suds_planner_seg_relatorio_html() {
     }
     ?></p>
     <?php if ($r['conferido_em'] && !$r['achados']) { echo '<p><b>' . esc_html('Nada encontrado.') . '</b></p>'; } ?>
-    <?php if ($r['achados']) : ?>
+    <?php if ($r['achados']) : $conferidos = suds_planner_seg_conferidos(); ?>
       <table class="widefat striped" style="max-width:1100px"><thead><tr><th style="width:110px">Gravidade</th><th>O que é</th><th>Onde</th><th style="width:110px">Desde</th></tr></thead><tbody>
-      <?php foreach ($r['achados'] as $a) : ?>
-        <tr><td><?php echo esc_html($nomes[$a['gravidade']] ?? $a['gravidade']); ?></td><td><?php echo esc_html($a['titulo']); ?></td>
+      <?php foreach ($r['achados'] as $a) : $c = suds_planner_seg_conferido($a, $conferidos); ?>
+        <tr><td><?php echo esc_html($nomes[$a['gravidade']] ?? $a['gravidade']); if ($c) { echo '<br><small>' . esc_html('conferido') . '</small>'; } ?></td><td><?php echo esc_html($a['titulo']);
+          if ($c) {
+              $quando = strtotime((string) $c['em']);
+              echo '<br><small>' . esc_html('Conferido pela agência' . ($quando ? ' em ' . wp_date('d/m/Y', $quando) : '') . ($c['nota'] !== '' ? ': ' . $c['nota'] : '')) . '</small>';
+          } ?></td>
           <td><code><?php echo esc_html($a['detalhe']); ?></code><?php if (!empty($a['trecho'])) { echo '<br><small><code>' . esc_html($a['trecho']) . '</code></small>'; } ?><?php if (!empty($a['arquivo'])) { echo '<br><small>' . esc_html(sprintf('%s · alterado em %s', size_format((int) $a['tamanho']), wp_date('d/m/Y H:i', (int) strtotime($a['modificado'])))) . '</small>'; } ?></td><td><?php echo esc_html($a['desde'] ? wp_date('d/m/Y', (int) strtotime($a['desde'])) : ''); ?></td></tr>
       <?php endforeach; ?>
       </tbody></table>
@@ -1202,12 +1248,21 @@ function suds_planner_seg_relatorio_html() {
     <?php
 }
 
+// os graves que ainda pedem olhar: o que a agência conferiu (com o mesmo arquivo) fica de fora do aviso
+function suds_planner_seg_graves_abertos() {
+    $conferidos = suds_planner_seg_conferidos();
+    $n = 0;
+    foreach (suds_planner_seg_relatorio()['achados'] as $a) {
+        if ($a['gravidade'] === 'alta' && !suds_planner_seg_conferido($a, $conferidos)) { $n++; }
+    }
+    return $n;
+}
+
 add_action('admin_notices', function () {
     if (!current_user_can('manage_options')) { return; }
     $s = get_current_screen();
     if (!$s || !in_array($s->id, ['dashboard', 'plugins', 'settings_page_suds-planner'], true)) { return; }
-    $n = 0;
-    foreach (suds_planner_seg_relatorio()['achados'] as $a) { if ($a['gravidade'] === 'alta') { $n++; } }
+    $n = suds_planner_seg_graves_abertos();
     if (!$n) { return; }
     printf('<div class="notice notice-error"><p>%s <a href="%s">%s</a></p></div>',
         esc_html(sprintf('SUDS Planner: a conferência de segurança encontrou %d %s.', $n, $n === 1 ? 'item grave para olhar' : 'itens graves para olhar')),
