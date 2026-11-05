@@ -4,7 +4,7 @@ Tags: seo, schema, security, webp, sitemap
 Requires at least: 5.7
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.10.2
+Stable tag: 1.11
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -55,9 +55,12 @@ Only to whoever has the link with the article's secret code, and only for that a
 
 = Does the plugin publish the article? =
 
-No. Scheduled publishing is done by SUDS Planner through the WordPress REST API, using the application password of the user configured there.
+No. Scheduled publishing is done by SUDS Planner through the WordPress REST API, as the user configured there: signed in with the site token (1.11 and later) or, on older versions, with that user's application password.
 
 == Changelog ==
+
+= 1.11 =
+* SUDS Planner signs in to the WordPress REST API with the site token: a request to /wp-json/ carrying the token (X-SUDS-Token) and the user configured in SUDS Planner (X-SUDS-User, login or e-mail) runs as that user, with that user's permissions. The application password becomes optional: many hosts drop the Authorization header before it reaches PHP, and WordPress ignores it while no application password exists on the site. REST only; cookie and application-password sign-in still take precedence, and the token without a user grants nothing beyond the plugin's own routes.
 
 = 1.10.2 =
 * Security check: findings that the agency reviewed in SUDS Planner no longer keep the red "serious items" notice in the dashboard. SUDS Planner sends the list of reviewed findings to the site (new REST route, site token only) when a finding is marked or unmarked and after every check. The finding stays in Settings → SUDS Planner, marked "reviewed by the agency" with the date and note. If the file changes (size or modification date), the finding counts again, and a new serious finding still shows the notice.

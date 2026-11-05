@@ -2,7 +2,7 @@
 /**
  * Plugin Name: SUDS Planner
  * Description: SEO do site (título, descrição, schema, sitemap e redirecionamentos, herdando o que o Rank Math ou o SEOPress deixaram), segurança leve contra SEO hack e spam (comentários desligados, login limitado, conferência diária dos arquivos, formulários sem spam), imagens em WebP com o original guardado, unidades como negócio local, schema por tipo de post (produto, serviço, negócio local), prévia pública de rascunhos com a barra de revisão da SUDS, contagem das visitas dos robôs das IAs e evento de formulário enviado para o Google Analytics. Usado pelo SUDS Planner.
- * Version: 1.10.2
+ * Version: 1.11
  * Author: SUDS
  * Author URI: https://suds.com.br
  * License: GPLv2 or later
@@ -33,6 +33,10 @@
  * - Formulário enviado: no envio com sucesso (Elementor, Contact Form 7, WPForms, Gravity Forms, Fluent Forms,
  *   Forminator) manda ao Google Analytics o evento formulario_enviado (gtag; com só o Tag Manager, vai para o dataLayer).
  *   Desliga em Configurações → SUDS Planner.
+ * - Login do Planner na API do WordPress (1.11): pedido a /wp-json/ com o token do plugin (X-SUDS-Token) e o usuário da
+ *   ficha (X-SUDS-User, login ou e-mail) roda como esse usuário, com as permissões dele. A senha de aplicativo fica
+ *   opcional: em muitas hospedagens o Apache descarta o cabeçalho Authorization antes do PHP, e os cabeçalhos X-* chegam.
+ *   Só na REST; cookie e senha de aplicativo, quando funcionam, continuam na frente.
  * - SEO (includes/seo.php, 1.4): título, descrição, canonical, robots, Open Graph, schema, sitemap, redirecionamentos,
  *   colunas e edição rápida na lista de posts e páginas. Herda o que o Rank Math ou o SEOPress deixaram salvo (1.5.1: só
  *   o que estava ativo quando o SUDS assumiu) e fica desligado enquanto algum plugin de SEO estiver ativo.
@@ -60,7 +64,7 @@
  */
 if (!defined('ABSPATH')) { exit; }
 
-define('SUDS_PLANNER_VERSION', '1.10.2');
+define('SUDS_PLANNER_VERSION', '1.11');
 define('SUDS_PLANNER_FILE', __FILE__);
 require_once __DIR__ . '/includes/seo.php';
 require_once __DIR__ . '/includes/imagens.php';
@@ -137,6 +141,47 @@ function suds_planner_check_token(WP_REST_Request $req) {
     }
     return true;
 }
+
+// ---------- login do Planner na API do WordPress pelo token (1.11, 04/11/2026) ----------
+// A senha de aplicativo (Authorization: Basic) nao chega ao PHP em muitas hospedagens (o Apache descarta o cabecalho
+// Authorization antes do FastCGI, e o .htaccess de cada site nao e da agencia), e o WordPress ignora o Basic enquanto
+// nenhuma senha de aplicativo existir no site. Os cabecalhos X-* chegam sempre: o pedido a /wp-json/ com o token do
+// plugin e o usuario da ficha (X-SUDS-User: login ou e-mail) roda como esse usuario, com as permissoes dele. So na REST
+// (nunca no painel, no login ou no XML-RPC); cookie e senha de aplicativo, quando funcionam, vem antes (prioridades 10 e
+// 20 do determine_current_user). O token sozinho, sem usuario, continua valendo so para as rotas suds/v1.
+function suds_planner_rest_usuario_do_token() {
+    static $u = false;
+    if ($u !== false) { return $u; }
+    $u = null;
+    $tok = isset($_SERVER['HTTP_X_SUDS_TOKEN']) ? (string) $_SERVER['HTTP_X_SUDS_TOKEN'] : '';
+    $quem = isset($_SERVER['HTTP_X_SUDS_USER']) ? sanitize_text_field(wp_unslash((string) $_SERVER['HTTP_X_SUDS_USER'])) : '';
+    $meu = (string) suds_planner_token();
+    if ($tok === '' || $quem === '' || $meu === '' || !hash_equals($meu, $tok) || !suds_planner_e_pedido_rest()) { return $u; }
+    $user = is_email($quem) ? get_user_by('email', $quem) : get_user_by('login', $quem);
+    if ($user instanceof WP_User && $user->exists()) { $u = $user; }
+    return $u;
+}
+
+// REST_REQUEST so existe depois do parse_request; um plugin que pergunta o usuario antes disso (no init) fixaria
+// "visitante" para o resto do pedido, entao o caminho /wp-json/ (ou ?rest_route=) tambem conta como REST
+function suds_planner_e_pedido_rest() {
+    if (defined('REST_REQUEST') && REST_REQUEST) { return true; }
+    if (isset($_GET['rest_route'])) { return true; }
+    $uri = isset($_SERVER['REQUEST_URI']) ? (string) $_SERVER['REQUEST_URI'] : '';
+    $prefixo = '/' . trim((string) rest_get_url_prefix(), '/') . '/';
+    return $uri !== '' && strpos($uri, $prefixo) !== false;
+}
+
+add_filter('determine_current_user', function ($user) {
+    if ($user) { return $user; }
+    $u = suds_planner_rest_usuario_do_token();
+    return $u ? $u->ID : $user;
+}, 30);
+// a senha de aplicativo que veio junto e falhou (ou nem chegou ao PHP) nao derruba o pedido que o token autenticou
+add_filter('rest_authentication_errors', function ($r) {
+    if (!empty($r)) { return $r; }
+    return suds_planner_rest_usuario_do_token() ? true : $r;
+}, 5);
 add_action('rest_api_init', function () {
     register_rest_route('suds/v1', '/ping', ['methods' => 'GET', 'permission_callback' => 'suds_planner_check_token',
         'callback' => function () { return ['ok' => true, 'version' => SUDS_PLANNER_VERSION, 'site' => home_url('/')]; }]);
