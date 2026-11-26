@@ -8,7 +8,14 @@ body.suds-review #suds-bar{display:flex}
 #suds-bar button.bad{background:#c0392b}
 #suds-bar button:disabled{opacity:.5;cursor:default}
 #suds-bar .muted{opacity:.75;font-size:12px}
-#suds-pop{position:absolute;z-index:999998;background:#111;color:#fff;border-radius:8px;padding:6px 10px;font:13px -apple-system,sans-serif;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.3)}
+#suds-pop{position:absolute;z-index:999998;background:#111;color:#fff;border:0;border-radius:8px;padding:9px 12px;font:14px -apple-system,sans-serif;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.3)}
+#suds-topo{position:fixed;left:0;right:0;top:0;z-index:999999;background:#fff4c2;color:#111;border-bottom:1px solid #e5c955;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding:10px 14px 10px;box-shadow:0 4px 14px rgba(0,0,0,.15);max-height:60vh;overflow:auto;box-sizing:border-box}
+#suds-topo .x{opacity:.7}
+#suds-topo ol{margin:4px 0 0;padding-left:20px}
+#suds-topo li{margin:1px 0}
+#suds-topo button{float:right;margin:0 0 4px 10px;border:0;border-radius:8px;padding:6px 12px;font:inherit;cursor:pointer;background:#111;color:#fff}
+#suds-bar #suds-ajuda{background:transparent;border:1px solid rgba(255,255,255,.35)}
+#suds-ajuda .c{display:none}
 #suds-box{position:fixed;z-index:999999;left:50%;bottom:70px;transform:translateX(-50%);width:min(520px,92vw);background:#fff;color:#111;border-radius:12px;padding:14px;box-shadow:0 8px 30px rgba(0,0,0,.35);font:14px -apple-system,sans-serif}
 #suds-box textarea{width:100%;min-height:80px;border:1px solid #ccc;border-radius:8px;padding:8px;font:inherit;box-sizing:border-box}
 #suds-box .q{font-size:12px;color:#555;margin:0 0 8px;max-height:60px;overflow:auto}
@@ -17,4 +24,5 @@ body.suds-review #suds-bar{display:flex}
 #suds-box button.ghost{background:#eee;color:#111}
 mark.suds-mark{background:#ffe58a;padding:0 2px;border-radius:3px;cursor:help}
 body.suds-review{padding-bottom:70px !important}
-@media (max-width:760px){#suds-bar .dica{display:none}#suds-bar{padding:8px 10px}}
+@media (max-width:760px){#suds-bar .dica{display:none}#suds-bar{padding:8px 10px}#suds-bar button{padding:8px 11px}#suds-topo{font-size:13px;padding:8px 10px}
+#suds-ajuda .l{display:none}#suds-ajuda .c{display:inline;font-weight:700}#suds-bar #suds-ajuda{width:36px;padding:8px 0}}

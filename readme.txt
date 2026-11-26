@@ -4,7 +4,7 @@ Tags: seo, schema, security, webp, sitemap
 Requires at least: 5.7
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.11
+Stable tag: 1.13
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -29,6 +29,7 @@ SUDS Planner is the content planning tool of the SUDS agency. This plugin connec
 * **Daily security check**: once a day (WP-Cron, in steps of up to 20 seconds) it compares the WordPress core files and the files of plugins from WordPress.org with the official checksums, and looks for PHP files that should not be there (inside wp-admin, wp-includes, plugins, the uploads folder and the site root), malicious code patterns in themes and in plugins without official checksums, plugins hidden from the Plugins screen, mu-plugins and drop-ins, .htaccess rules that redirect only search engine bots, auto_prepend_file, new administrators, posts and options with hidden links, obfuscated scripts or spam terms (up to 300 suspicious posts, plus the 200 newest, and 300 options per check; the check says how many it did not read), many posts published at once, stray HTML pages and backups in the site root, and updates stuck for days. It only reports; it never changes or deletes files. The results are in Settings → SUDS Planner, with a "Check now" button. A finding that the agency checked in SUDS Planner and marked as reviewed (sent by the Planner with the site token) stays in the list as "reviewed by the agency", with the agency's note, and no longer counts in the dashboard notice while the file stays the same (same size and modification date); if the file changes, it counts again.
 * **Spam-free forms without a captcha**: a hidden field, a minimum time on the page and typical spam content (many links, links in HTML, text almost entirely in Cyrillic or Chinese/Japanese) block spam in Elementor Pro, Contact Form 7, WPForms, Gravity Forms, Fluent Forms and Forminator forms, and in comments when they are allowed. A blocked submission does not send the `formulario_enviado` event to Google Analytics, so conversions stay clean.
 
+* **Content from SUDS Planner**: SUDS Planner creates and edits any public content type of the site (posts, pages and custom post types such as news, products or locations) through a REST route signed in with the site token, as the user configured in SUDS Planner and with that user's permissions: title, text, excerpt, slug, parent page, page template, featured image, terms of each taxonomy, ACF fields, SEO title, description and focus keyword (in the plugin's own SEO or in Rank Math, Yoast SEO or SEOPress), and the texts, images and links of an Elementor page, without changing its layout. New content is always created as a draft (or pending review), never published; it can start as a copy of another item of the same type, with its Elementor layout, fields and terms. Editing requires the version that was read, so a change made in the dashboard in the meantime is never overwritten, and the previous state is kept so the last 5 changes can be undone. Everything is checked before anything is saved.
 * **Public draft preview**: a link with a secret code shows that specific unpublished article (draft, pending or scheduled) to anyone who has the link, with the site's normal layout (Elementor included), without logging in.
 * **Review bar**: on that preview, the client selects a passage of the text and comments on it, approves the article or requests changes. Everything goes to the post in the Planner.
 * **Comments in the editor**: the client's comments are stored with the article (meta box "Client comments (SUDS Planner)"), visible to whoever edits the text.
@@ -58,6 +59,13 @@ Only to whoever has the link with the article's secret code, and only for that a
 No. Scheduled publishing is done by SUDS Planner through the WordPress REST API, as the user configured there: signed in with the site token (1.11 and later) or, on older versions, with that user's application password.
 
 == Changelog ==
+
+= 1.13 =
+* Content from SUDS Planner: new REST route (suds/v1/conteudo, site token and the configured user) to list the content types of the site with their taxonomies, ACF fields and Elementor use, read an item, create a draft (optionally as a copy of another item of the same type) and edit an item: text, excerpt, slug, parent, page template, featured image, terms, ACF fields, SEO fields and the texts, images and links of Elementor pages, keeping the layout. Edits require the version that was read (409 when the item changed in the meantime), keep the previous state for undo (last 5 changes) and clear known page caches when the item is published. Nothing is published by this route.
+
+= 1.12 =
+* Draft review: a yellow strip at the top of the preview explains how to review (select a passage to comment, then approve or request changes in the bar at the bottom). "Got it" hides it for the tab and "How to review?" in the bottom bar brings it back.
+* Draft review: the "Comment on this passage" button now appears on phones and tablets, where text is selected by touch and the browser sends no mouse event. Tapping it keeps the selected passage.
 
 = 1.11 =
 * SUDS Planner signs in to the WordPress REST API with the site token: a request to /wp-json/ carrying the token (X-SUDS-Token) and the user configured in SUDS Planner (X-SUDS-User, login or e-mail) runs as that user, with that user's permissions. The application password becomes optional: many hosts drop the Authorization header before it reaches PHP, and WordPress ignores it while no application password exists on the site. REST only; cookie and application-password sign-in still take precedence, and the token without a user grants nothing beyond the plugin's own routes.
@@ -169,6 +177,9 @@ No. Scheduled publishing is done by SUDS Planner through the WordPress REST API,
 * Public draft preview, review bar and client comments mirrored in the editor.
 
 == Upgrade Notice ==
+
+= 1.13 =
+SUDS Planner can create drafts and edit any content type of the site (texts, fields, terms, SEO and Elementor texts) without opening the dashboard.
 
 = 1.10.2 =
 Findings that the agency reviewed in SUDS Planner no longer keep the red security notice in the dashboard while the file stays the same.

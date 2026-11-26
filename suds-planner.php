@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: SUDS Planner
- * Description: SEO do site (título, descrição, schema, sitemap e redirecionamentos, herdando o que o Rank Math ou o SEOPress deixaram), segurança leve contra SEO hack e spam (comentários desligados, login limitado, conferência diária dos arquivos, formulários sem spam), imagens em WebP com o original guardado, unidades como negócio local, schema por tipo de post (produto, serviço, negócio local), prévia pública de rascunhos com a barra de revisão da SUDS, contagem das visitas dos robôs das IAs e evento de formulário enviado para o Google Analytics. Usado pelo SUDS Planner.
- * Version: 1.11
+ * Description: SEO do site (título, descrição, schema, sitemap e redirecionamentos, herdando o que o Rank Math ou o SEOPress deixaram), segurança leve contra SEO hack e spam (comentários desligados, login limitado, conferência diária dos arquivos, formulários sem spam), imagens em WebP com o original guardado, unidades como negócio local, schema por tipo de post (produto, serviço, negócio local), criação e edição de conteúdo pelo Planner (rascunhos de qualquer tipo, campos do ACF e textos do Elementor), prévia pública de rascunhos com a barra de revisão da SUDS, contagem das visitas dos robôs das IAs e evento de formulário enviado para o Google Analytics. Usado pelo SUDS Planner.
+ * Version: 1.13
  * Author: SUDS
  * Author URI: https://suds.com.br
  * License: GPLv2 or later
@@ -61,15 +61,21 @@
  *   nos formulários sem captcha (formularios.php). REST /wp-json/suds/v1/seguranca (token) para o Planner.
  *   1.10.2: o achado grave que a agência conferiu no Planner (REST /wp-json/suds/v1/seguranca/conferidos, token) sai do
  *   aviso vermelho do painel enquanto o arquivo for o mesmo e fica na tabela como "conferido pela agência", com a nota.
+ * - Conteúdo pelo Planner (includes/conteudo.php, 1.13): REST /wp-json/suds/v1/conteudo (token e usuário da ficha) para
+ *   o Planner criar e editar qualquer tipo de conteúdo (posts, páginas e tipos próprios): texto, resumo, slug, imagem,
+ *   termos, campos do ACF, SEO e os textos, imagens e links das páginas do Elementor, sem mexer no layout. Conteúdo novo
+ *   nasce rascunho (pode copiar um modelo do mesmo tipo); editar exige a versão lida e guarda o estado anterior para
+ *   desfazer.
  */
 if (!defined('ABSPATH')) { exit; }
 
-define('SUDS_PLANNER_VERSION', '1.11');
+define('SUDS_PLANNER_VERSION', '1.13');
 define('SUDS_PLANNER_FILE', __FILE__);
 require_once __DIR__ . '/includes/seo.php';
 require_once __DIR__ . '/includes/imagens.php';
 require_once __DIR__ . '/includes/unidades.php';
 require_once __DIR__ . '/includes/seguranca.php';
+require_once __DIR__ . '/includes/conteudo.php';
 
 // ---------- configuração: o token e o endereço do Planner ----------
 add_action('admin_menu', function () {

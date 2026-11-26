@@ -13,6 +13,45 @@
   var info = document.getElementById("suds-info"), bA = document.getElementById("suds-aprovar"), bR = document.getElementById("suds-ajustes");
   if (!info || !bA || !bR) { return; }
   var st = null;
+  // faixa de cima: explica ao cliente como revisar (16/11/2026: o cliente nao sabia que podia selecionar e comentar; a
+  // dica da barra de baixo sumia no celular). "Entendi" recolhe (fica so na aba); "Como revisar?" na barra reabre.
+  var CHAVE_TOPO = "suds_review_topo_ok";
+  var topo = document.createElement("div"); topo.id = "suds-topo"; topo.setAttribute("role", "note");
+  topo.innerHTML = "<div class=\"t\"><button type=\"button\">Entendi</button><b>Revisão do artigo</b> <span class=\"x\"></span></div><ol></ol>";
+  document.body.appendChild(topo);
+  var bAjuda = document.createElement("button"); bAjuda.type = "button"; bAjuda.id = "suds-ajuda"; bAjuda.title = "Como revisar";
+  bAjuda.innerHTML = "<span class=\"l\">Como revisar?</span><span class=\"c\" aria-hidden=\"true\">?</span>";
+  bAjuda.setAttribute("aria-label", "Como revisar?");
+  bA.parentNode.insertBefore(bAjuda, bA);
+  function lido() { try { return sessionStorage.getItem(CHAVE_TOPO) === "1"; } catch (e) { return false; } }
+  function mostraTopo(on) {
+    topo.style.display = on ? "" : "none";
+    document.body.style.paddingTop = on ? topo.offsetHeight + "px" : "";
+  }
+  topo.querySelector("button").onclick = function () { try { sessionStorage.setItem(CHAVE_TOPO, "1"); } catch (e) {} mostraTopo(false); };
+  bAjuda.onclick = function () { mostraTopo(topo.style.display === "none"); };
+  window.addEventListener("resize", function () { if (topo.style.display !== "none") { mostraTopo(true); } });
+  function textoTopo() {
+    var ol = topo.querySelector("ol"), x = topo.querySelector(".x"), passos = [];
+    if (st && st.draft) {
+      x.textContent = "A agência está ajustando este artigo: os comentários e a aprovação voltam quando ele for reenviado a você.";
+    } else {
+      x.textContent = "(como vai ficar no site)";
+      if (!st || st.can_comment !== false) {
+        passos.push("Para comentar, selecione um trecho do texto (no celular, toque e segure numa palavra) e toque em \u201c💬 Comentar este trecho\u201d.");
+      }
+      if (!st || st.can_decide) {
+        passos.push("Ao terminar: \u201cAprovar\u201d ou \u201cPedir ajustes\u201d, na barra de baixo.");
+      } else if (st.state === "aprovado") {
+        passos.push("Este artigo já foi aprovado.");
+      }
+    }
+    ol.innerHTML = "";
+    passos.forEach(function (p) { var li = document.createElement("li"); li.textContent = p; ol.appendChild(li); });
+    if (topo.style.display !== "none") { mostraTopo(true); }
+  }
+  textoTopo();
+  mostraTopo(!lido());
   // onde o trecho comentado é procurado: o texto do artigo, na ordem (o mais justo primeiro). O mesmo trecho no menu,
   // no cabeçalho ou no rodapé nunca é marcado no lugar dele. Sem nenhum desses na página: main e body, sem cabeçalho
   // e rodapé do site.
@@ -108,6 +147,7 @@
     info.textContent = st.user + " · " + estado + (st.draft ? "" : " · " + (st.comments || []).length + " comentário(s)");
     info.title = "";
     bA.disabled = bR.disabled = !st.can_decide;
+    textoTopo();
     var falta = marcar(st.comments);
     if (falta.length) {
       info.textContent += " · " + falta.length + " trecho(s) não encontrado(s) no texto";
@@ -132,23 +172,31 @@
     };
     box.querySelector("textarea").focus();
   }
-  var pop = null;
-  document.addEventListener("mouseup", function () {
-    setTimeout(function () {
-      var sel = window.getSelection(), txt = sel ? sel.toString().trim() : "";
-      if (pop) { pop.remove(); pop = null; }
-      if (!st || st.can_comment === false || !txt || txt.length < 2 || !sel.rangeCount || !sel.anchorNode.parentNode || sel.anchorNode.parentNode.closest("#suds-bar,#suds-box")) { return; }
-      var rect = sel.getRangeAt(0).getBoundingClientRect();
-      var ctx = (sel.anchorNode.parentNode.textContent || "").trim().slice(0, 300);
-      pop = document.createElement("div"); pop.id = "suds-pop"; pop.textContent = "💬 Comentar este trecho";
-      pop.style.left = (window.scrollX + rect.left) + "px"; pop.style.top = (window.scrollY + rect.bottom + 6) + "px";
-      document.body.appendChild(pop);
-      pop.onmousedown = function (e) {
-        e.preventDefault(); var trecho = txt.slice(0, 600); pop.remove(); pop = null;
-        caixa("Comentário sobre o trecho", trecho, function (t) { return api("POST", "/comentario", { trecho: trecho, texto: t, contexto: ctx }); });
-      };
-    }, 10);
-  });
+  // o botao de comentar aparece com a selecao pronta: mouseup no computador e selectionchange (com espera) no celular,
+  // onde selecionar e tocar e segurar e arrastar as marcacoes, sem mouseup (antes o botao nao aparecia no celular)
+  var pop = null, espera = null;
+  function oferece() {
+    var sel = window.getSelection(), txt = sel ? sel.toString().trim() : "";
+    var dono = sel && sel.anchorNode ? (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentNode) : null;
+    if (pop) { pop.remove(); pop = null; }
+    if (!st || st.draft || st.can_comment === false || !txt || txt.length < 2 || !sel.rangeCount || !dono || dono.closest("#suds-bar,#suds-box,#suds-topo,#suds-pop")) { return; }
+    var rect = sel.getRangeAt(0).getBoundingClientRect();
+    var ctx = (dono.textContent || "").trim().slice(0, 300), trecho = txt.slice(0, 600);
+    pop = document.createElement("button"); pop.type = "button"; pop.id = "suds-pop"; pop.textContent = "💬 Comentar este trecho";
+    var esq = Math.max(8, Math.min(rect.left, document.documentElement.clientWidth - 230));
+    pop.style.left = (window.scrollX + esq) + "px"; pop.style.top = (window.scrollY + rect.bottom + 10) + "px";
+    document.body.appendChild(pop);
+    var vai = function (e) {
+      e.preventDefault(); if (!pop) { return; } pop.remove(); pop = null;
+      caixa("Comentário sobre o trecho", trecho, function (t) { return api("POST", "/comentario", { trecho: trecho, texto: t, contexto: ctx }); });
+    };
+    pop.addEventListener("mousedown", vai);
+    pop.addEventListener("touchstart", vai, { passive: false });   // o toque nao desfaz a selecao antes de abrir a caixa
+  }
+  function depois(ms) { clearTimeout(espera); espera = setTimeout(oferece, ms); }
+  document.addEventListener("mouseup", function () { depois(10); });
+  document.addEventListener("touchend", function () { depois(350); });
+  document.addEventListener("selectionchange", function () { if (!document.getElementById("suds-box")) { depois(450); } });
   bA.onclick = function () {
     if (!confirm("Aprovar este artigo?")) { return; }
     api("POST", "/decisao", { decision: "aprovado" }).then(function (j) { st = j; render(); alert("Aprovado. Obrigado!"); }).catch(function (e) { alert(e.message); });
