@@ -4,7 +4,7 @@ Tags: seo, schema, security, webp, sitemap
 Requires at least: 5.7
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.13
+Stable tag: 1.14
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -59,6 +59,9 @@ Only to whoever has the link with the article's secret code, and only for that a
 No. Scheduled publishing is done by SUDS Planner through the WordPress REST API, as the user configured there: signed in with the site token (1.11 and later) or, on older versions, with that user's application password.
 
 == Changelog ==
+
+= 1.14 =
+* Site forms in the SUDS Planner CRM: the forms the agency connects in SUDS Planner (Elementor Pro, Contact Form 7, WPForms, Gravity Forms, Fluent Forms, Forminator) have each accepted submission stored for 90 days in a table of the plugin, with the campaign data of the visit (UTM parameters and ad click ids kept in the visitor's own browser), and sent to SUDS Planner right away (signed with the site token). New REST routes (site token): suds/v1/crm (forms of the site, without anyone's data), suds/v1/crm/config (which forms are connected) and suds/v1/crm/envios (stored submissions). Forms that are not connected keep only their name, tool, page and submission count.
 
 = 1.13 =
 * Content from SUDS Planner: new REST route (suds/v1/conteudo, site token and the configured user) to list the content types of the site with their taxonomies, ACF fields and Elementor use, read an item, create a draft (optionally as a copy of another item of the same type) and edit an item: text, excerpt, slug, parent, page template, featured image, terms, ACF fields, SEO fields and the texts, images and links of Elementor pages, keeping the layout. Edits require the version that was read (409 when the item changed in the meantime), keep the previous state for undo (last 5 changes) and clear known page caches when the item is published. Nothing is published by this route.
@@ -177,6 +180,9 @@ No. Scheduled publishing is done by SUDS Planner through the WordPress REST API,
 * Public draft preview, review bar and client comments mirrored in the editor.
 
 == Upgrade Notice ==
+
+= 1.14 =
+Submissions of the forms connected to the SUDS Planner CRM become leads there, with the campaign that brought the visitor.
 
 = 1.13 =
 SUDS Planner can create drafts and edit any content type of the site (texts, fields, terms, SEO and Elementor texts) without opening the dashboard.

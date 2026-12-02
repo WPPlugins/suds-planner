@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: SUDS Planner
- * Description: SEO do site (título, descrição, schema, sitemap e redirecionamentos, herdando o que o Rank Math ou o SEOPress deixaram), segurança leve contra SEO hack e spam (comentários desligados, login limitado, conferência diária dos arquivos, formulários sem spam), imagens em WebP com o original guardado, unidades como negócio local, schema por tipo de post (produto, serviço, negócio local), criação e edição de conteúdo pelo Planner (rascunhos de qualquer tipo, campos do ACF e textos do Elementor), prévia pública de rascunhos com a barra de revisão da SUDS, contagem das visitas dos robôs das IAs e evento de formulário enviado para o Google Analytics. Usado pelo SUDS Planner.
- * Version: 1.13
+ * Description: SEO do site (título, descrição, schema, sitemap e redirecionamentos, herdando o que o Rank Math ou o SEOPress deixaram), segurança leve contra SEO hack e spam (comentários desligados, login limitado, conferência diária dos arquivos, formulários sem spam), imagens em WebP com o original guardado, unidades como negócio local, schema por tipo de post (produto, serviço, negócio local), criação e edição de conteúdo pelo Planner (rascunhos de qualquer tipo, campos do ACF e textos do Elementor), prévia pública de rascunhos com a barra de revisão da SUDS, contagem das visitas dos robôs das IAs e evento de formulário enviado para o Google Analytics e envios dos formulários no CRM do Planner. Usado pelo SUDS Planner.
+ * Version: 1.14
  * Author: SUDS
  * Author URI: https://suds.com.br
  * License: GPLv2 or later
@@ -66,16 +66,21 @@
  *   termos, campos do ACF, SEO e os textos, imagens e links das páginas do Elementor, sem mexer no layout. Conteúdo novo
  *   nasce rascunho (pode copiar um modelo do mesmo tipo); editar exige a versão lida e guarda o estado anterior para
  *   desfazer.
+ * - Formulários do site no CRM do Planner (includes/crm.php, 1.14): os formulários ligados em CRM → Configurações →
+ *   Formulários têm cada envio guardado ({prefixo}suds_crm_envios, 90 dias) com a origem (UTMs e cliques guardados pelo
+ *   assets/crm-origem.js) e avisado ao Planner na hora (assinado com o token); o Planner também busca a cada 5 minutos
+ *   (REST /wp-json/suds/v1/crm, /crm/config e /crm/envios, token).
  */
 if (!defined('ABSPATH')) { exit; }
 
-define('SUDS_PLANNER_VERSION', '1.13');
+define('SUDS_PLANNER_VERSION', '1.14');
 define('SUDS_PLANNER_FILE', __FILE__);
 require_once __DIR__ . '/includes/seo.php';
 require_once __DIR__ . '/includes/imagens.php';
 require_once __DIR__ . '/includes/unidades.php';
 require_once __DIR__ . '/includes/seguranca.php';
 require_once __DIR__ . '/includes/conteudo.php';
+require_once __DIR__ . '/includes/crm.php';
 
 // ---------- configuração: o token e o endereço do Planner ----------
 add_action('admin_menu', function () {
