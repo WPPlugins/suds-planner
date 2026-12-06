@@ -1,0 +1,40 @@
+/* SUDS Planner: feed de avaliacoes do Google. O tema ajusta pelas variaveis (cor das estrelas, borda, fundo, raio). */
+.suds-aval{--suds-aval-estrela:#F4B400;--suds-aval-fundo:#fff;--suds-aval-borda:rgba(17,24,39,.09);--suds-aval-raio:16px;
+  --suds-aval-texto:inherit;--suds-aval-suave:rgba(17,24,39,.56);--suds-aval-card:340px;--suds-aval-gap:20px;position:relative}
+.suds-aval *{box-sizing:border-box}
+.suds-aval-topo{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px 24px;margin:0 0 20px}
+.suds-aval-titulo{margin:0}
+.suds-aval-resumo{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0;color:var(--suds-aval-suave);font-size:.95em}
+.suds-aval-resumo strong{color:var(--suds-aval-texto);font-size:1.15em}
+.suds-aval-resumo a{color:inherit;text-decoration:underline;text-underline-offset:3px}
+.suds-aval-g{width:18px;height:18px;flex:none}
+.suds-aval-estrelas{display:inline-flex;gap:2px;line-height:0}
+.suds-aval-estrelas svg{width:15px;height:15px;fill:var(--suds-aval-estrela)}
+.suds-aval-janela{position:relative}
+.suds-aval-trilho{display:flex;gap:var(--suds-aval-gap);margin:0;padding:4px 2px 12px;list-style:none;overflow-x:auto;
+  scroll-snap-type:x mandatory;scroll-behavior:smooth;scrollbar-width:none;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
+.suds-aval-trilho::-webkit-scrollbar{display:none}
+.suds-aval-trilho:focus-visible{outline:2px solid currentColor;outline-offset:4px}
+.suds-aval-card{position:relative;flex:0 0 min(var(--suds-aval-card),84%);scroll-snap-align:start;display:flex;flex-direction:column;gap:14px;
+  margin:0;padding:24px;background:var(--suds-aval-fundo);border:1px solid var(--suds-aval-borda);border-radius:var(--suds-aval-raio);color:var(--suds-aval-texto)}
+.suds-aval-texto{margin:0;padding:0;border:0;font:inherit;quotes:none}
+.suds-aval-texto p{margin:0;line-height:1.6;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:6;overflow:hidden}
+.suds-aval-card.aberto .suds-aval-texto p{-webkit-line-clamp:unset;display:block}
+.suds-aval-mais{align-self:flex-start;margin:-6px 0 0;padding:0;border:0;background:none;color:var(--suds-aval-suave);font:inherit;font-size:.9em;
+  text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.suds-aval-autor{display:flex;align-items:center;gap:12px;margin-top:auto}
+.suds-aval-autor>span:not(.suds-aval-ini){display:flex;flex-direction:column;min-width:0;flex:1}
+.suds-aval-autor cite{font-style:normal;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.suds-aval-autor small{color:var(--suds-aval-suave);font-size:.85em}
+.suds-aval-ini{flex:none;display:grid;place-items:center;width:38px;height:38px;border-radius:50%;background:rgba(17,24,39,.06);font-weight:600}
+.suds-aval-seta{position:absolute;top:50%;z-index:2;display:grid;place-items:center;width:40px;height:40px;margin-top:-26px;padding:0;
+  border:1px solid var(--suds-aval-borda);border-radius:50%;background:var(--suds-aval-fundo);color:var(--suds-aval-texto);font-size:24px;line-height:1;
+  cursor:pointer;box-shadow:0 2px 10px rgba(17,24,39,.08)}
+.suds-aval-ant{left:-12px}.suds-aval-prox{right:-12px}
+.suds-aval-seta[hidden],.suds-aval-mais[hidden]{display:none}
+@media (hover:none),(max-width:700px){.suds-aval-seta{display:none}}
+.suds-aval-ocultar{position:absolute;top:10px;right:10px;padding:3px 9px;border:1px solid #d63638;border-radius:6px;background:#fff;color:#d63638;
+  font-size:12px;line-height:1.4;cursor:pointer;opacity:.75}
+.suds-aval-ocultar:hover{opacity:1}
+.suds-aval-card.saindo{opacity:.35;pointer-events:none;transition:opacity .2s}
+@media (prefers-reduced-motion:reduce){.suds-aval-trilho{scroll-behavior:auto}}

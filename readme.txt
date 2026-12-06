@@ -4,7 +4,7 @@ Tags: seo, schema, security, webp, sitemap
 Requires at least: 5.7
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.14
+Stable tag: 1.16.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -27,6 +27,7 @@ SUDS Planner is the content planning tool of the SUDS agency. This plugin connec
 * **Light security against SEO spam hacks**: comments, pingbacks and trackbacks are turned off by default (existing comments are kept in the database and come back when comments are allowed again; WooCommerce product reviews follow the store settings); failed logins are limited per IP (5 in 15 minutes lock that IP for 30 minutes); XML-RPC is turned off (kept with Jetpack); the user list is hidden from visitors (?author=N, /wp/v2/users and the users sitemap); the dashboard file editor is turned off; PHP is blocked in the uploads folder (an .htaccess block, Apache and LiteSpeed); basic security headers and no WordPress version in the page. Each protection is handed over to another security plugin only when that plugin is active and its own settings confirm it does the same job (for example login limits in Wordfence, All-In-One Security or Solid Security); otherwise the plugin keeps it on, and XML-RPC stays available while Jetpack needs it. Settings → SUDS Planner shows which protections are handed over and which could not be confirmed, and the REST route used by SUDS Planner reports the state of each one. Every option can be turned off in Settings → SUDS Planner, and none deletes anything.
 * **Automatic updates**: turns on WordPress's own automatic updates for plugins (as soon as a new version is out) and for themes (a set number of days after a new version, 7 by default). Both can be turned off.
 * **Daily security check**: once a day (WP-Cron, in steps of up to 20 seconds) it compares the WordPress core files and the files of plugins from WordPress.org with the official checksums, and looks for PHP files that should not be there (inside wp-admin, wp-includes, plugins, the uploads folder and the site root), malicious code patterns in themes and in plugins without official checksums, plugins hidden from the Plugins screen, mu-plugins and drop-ins, .htaccess rules that redirect only search engine bots, auto_prepend_file, new administrators, posts and options with hidden links, obfuscated scripts or spam terms (up to 300 suspicious posts, plus the 200 newest, and 300 options per check; the check says how many it did not read), many posts published at once, stray HTML pages and backups in the site root, and updates stuck for days. It only reports; it never changes or deletes files. The results are in Settings → SUDS Planner, with a "Check now" button. A finding that the agency checked in SUDS Planner and marked as reviewed (sent by the Planner with the site token) stays in the list as "reviewed by the agency", with the agency's note, and no longer counts in the dashboard notice while the file stays the same (same size and modification date); if the file changes, it counts again.
+* **Google reviews feed**: the 5-star reviews with text of the client's Google Business Profile locations, sent once a day by SUDS Planner (the site never calls Google), shown by the [suds_avaliacoes] shortcode in a horizontal feed with the rating and review count. Short, old or blocked-word reviews stay out automatically, and administrators can hide any review from the site with one click.
 * **Spam-free forms without a captcha**: a hidden field, a minimum time on the page and typical spam content (many links, links in HTML, text almost entirely in Cyrillic or Chinese/Japanese) block spam in Elementor Pro, Contact Form 7, WPForms, Gravity Forms, Fluent Forms and Forminator forms, and in comments when they are allowed. A blocked submission does not send the `formulario_enviado` event to Google Analytics, so conversions stay clean.
 
 * **Content from SUDS Planner**: SUDS Planner creates and edits any public content type of the site (posts, pages and custom post types such as news, products or locations) through a REST route signed in with the site token, as the user configured in SUDS Planner and with that user's permissions: title, text, excerpt, slug, parent page, page template, featured image, terms of each taxonomy, ACF fields, SEO title, description and focus keyword (in the plugin's own SEO or in Rank Math, Yoast SEO or SEOPress), and the texts, images and links of an Elementor page, without changing its layout. New content is always created as a draft (or pending review), never published; it can start as a copy of another item of the same type, with its Elementor layout, fields and terms. Editing requires the version that was read, so a change made in the dashboard in the meantime is never overwritten, and the previous state is kept so the last 5 changes can be undone. Everything is checked before anything is saved.
@@ -59,6 +60,15 @@ Only to whoever has the link with the article's secret code, and only for that a
 No. Scheduled publishing is done by SUDS Planner through the WordPress REST API, as the user configured there: signed in with the site token (1.11 and later) or, on older versions, with that user's application password.
 
 == Changelog ==
+
+= 1.16.1 =
+* Google reviews feed: on sites whose options table still uses a 3-byte charset (utf8/utf8mb3), a single emoji in a review made the database refuse the whole batch, so no review was stored. Emojis are now saved as HTML entities on those sites, as WordPress itself does with post content, and still show as emojis. If the database refuses to save, SUDS Planner now gets an error instead of a success.
+
+= 1.16 =
+* Google reviews feed per location: SUDS Planner also sends the official rating and review count of each Google Business Profile location, and the newest reviews of every location (so a busy location does not push the others out). [suds_avaliacoes de="Location name"] shows only that location's reviews, with its own rating, count and "See all" link — for each location's page. The name may be written with or without accents, or as a slug.
+
+= 1.15 =
+* Google reviews feed: SUDS Planner sends once a day the 5-star reviews with text of the client's Google Business Profile locations, with the official rating and review count (new REST route suds/v1/avaliacoes, site token). The site never calls Google and stores no Google key. The [suds_avaliacoes] shortcode shows them in a horizontal feed (scroll snap, arrows on desktop, swipe on phones, "Read more" for long reviews) with the rating, the total and a "See all" link. Reviews that are too short, too old or contain a blocked word (editable list, accent and case insensitive) stay out automatically. Logged-in administrators see a "Hide" button on each card; Settings → SUDS Planner lists every review received with the reason it is in or out, and hidden reviews can be shown again. Hiding only affects the site. No review schema is added (self-serving reviews are not eligible for review rich results).
 
 = 1.14 =
 * Site forms in the SUDS Planner CRM: the forms the agency connects in SUDS Planner (Elementor Pro, Contact Form 7, WPForms, Gravity Forms, Fluent Forms, Forminator) have each accepted submission stored for 90 days in a table of the plugin, with the campaign data of the visit (UTM parameters and ad click ids kept in the visitor's own browser), and sent to SUDS Planner right away (signed with the site token). New REST routes (site token): suds/v1/crm (forms of the site, without anyone's data), suds/v1/crm/config (which forms are connected) and suds/v1/crm/envios (stored submissions). Forms that are not connected keep only their name, tool, page and submission count.
@@ -180,6 +190,15 @@ No. Scheduled publishing is done by SUDS Planner through the WordPress REST API,
 * Public draft preview, review bar and client comments mirrored in the editor.
 
 == Upgrade Notice ==
+
+= 1.16.1 =
+Fixes the Google reviews feed staying empty on sites with an older database charset when a review has an emoji.
+
+= 1.16 =
+[suds_avaliacoes de="Location"] shows only one location's Google reviews, with its own rating.
+
+= 1.15 =
+New [suds_avaliacoes] shortcode: a horizontal feed of the 5-star Google reviews that SUDS Planner sends to the site once a day.
 
 = 1.14 =
 Submissions of the forms connected to the SUDS Planner CRM become leads there, with the campaign that brought the visitor.

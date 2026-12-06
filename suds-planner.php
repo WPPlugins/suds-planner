@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: SUDS Planner
- * Description: SEO do site (título, descrição, schema, sitemap e redirecionamentos, herdando o que o Rank Math ou o SEOPress deixaram), segurança leve contra SEO hack e spam (comentários desligados, login limitado, conferência diária dos arquivos, formulários sem spam), imagens em WebP com o original guardado, unidades como negócio local, schema por tipo de post (produto, serviço, negócio local), criação e edição de conteúdo pelo Planner (rascunhos de qualquer tipo, campos do ACF e textos do Elementor), prévia pública de rascunhos com a barra de revisão da SUDS, contagem das visitas dos robôs das IAs e evento de formulário enviado para o Google Analytics e envios dos formulários no CRM do Planner. Usado pelo SUDS Planner.
- * Version: 1.14
+ * Description: SEO do site (título, descrição, schema, sitemap e redirecionamentos, herdando o que o Rank Math ou o SEOPress deixaram), segurança leve contra SEO hack e spam (comentários desligados, login limitado, conferência diária dos arquivos, formulários sem spam), imagens em WebP com o original guardado, unidades como negócio local, schema por tipo de post (produto, serviço, negócio local), criação e edição de conteúdo pelo Planner (rascunhos de qualquer tipo, campos do ACF e textos do Elementor), prévia pública de rascunhos com a barra de revisão da SUDS, contagem das visitas dos robôs das IAs e evento de formulário enviado para o Google Analytics envios dos formulários no CRM do Planner e feed de avaliações 5 estrelas do Google. Usado pelo SUDS Planner.
+ * Version: 1.16.1
  * Author: SUDS
  * Author URI: https://suds.com.br
  * License: GPLv2 or later
@@ -70,10 +70,14 @@
  *   Formulários têm cada envio guardado ({prefixo}suds_crm_envios, 90 dias) com a origem (UTMs e cliques guardados pelo
  *   assets/crm-origem.js) e avisado ao Planner na hora (assinado com o token); o Planner também busca a cada 5 minutos
  *   (REST /wp-json/suds/v1/crm, /crm/config e /crm/envios, token).
+ * - Avaliações do Google no site (includes/avaliacoes.php, 1.15): o Planner manda uma vez por dia as avaliações de 5
+ *   estrelas com texto das unidades do Google (REST /wp-json/suds/v1/avaliacoes, token) e o shortcode [suds_avaliacoes]
+ *   mostra o feed horizontal, com filtros automáticos e "Ocultar" para o administrador. Desde 1.16 também a nota e o
+ *   total de cada unidade, e [suds_avaliacoes de="Unidade"] mostra só as daquela unidade (página da unidade).
  */
 if (!defined('ABSPATH')) { exit; }
 
-define('SUDS_PLANNER_VERSION', '1.14');
+define('SUDS_PLANNER_VERSION', '1.16.1');
 define('SUDS_PLANNER_FILE', __FILE__);
 require_once __DIR__ . '/includes/seo.php';
 require_once __DIR__ . '/includes/imagens.php';
@@ -81,6 +85,7 @@ require_once __DIR__ . '/includes/unidades.php';
 require_once __DIR__ . '/includes/seguranca.php';
 require_once __DIR__ . '/includes/conteudo.php';
 require_once __DIR__ . '/includes/crm.php';
+require_once __DIR__ . '/includes/avaliacoes.php';
 
 // ---------- configuração: o token e o endereço do Planner ----------
 add_action('admin_menu', function () {
@@ -118,7 +123,9 @@ function suds_planner_settings_page() {
           <p class="description">Converte as imagens em WebP, guarda o original e reverte quando quiser.</p></td></tr></table>
         <?php suds_planner_seg_config_html(); ?>
         <?php suds_planner_seo_config_html(); ?>
+        <?php suds_planner_aval_config_html(); ?>
         <?php submit_button(); ?></form>
+      <?php suds_planner_aval_lista_html(); ?>
       <?php suds_planner_seg_relatorio_html(); ?>
       <?php suds_planner_seo_redir_html(); ?>
       <p>Plugin versão <?php echo esc_html(SUDS_PLANNER_VERSION); ?>.</p></div>
